@@ -1,3 +1,12 @@
+## 0.3.0-rc.1（2026-12-02）
+
+- 新增：Windows 全新工作台与左侧导航（PR #6）——工作台真实计数、9 条路由、账号搜索、八种主题（system/light/dark/oled/aurora/glacier/graphite/custom，自定义品牌色含 4.5:1 对比度修正）、长对话渐进加载（首屏 64 条、按需续载，2000 条合成数据首屏渲染中位耗时由 253.3 ms 降至 10.0 ms）。
+- 新增：iOS 原生 SwiftUI 与桌面端统一外观——五 Tab（消息/团队/项目/任务/我的）、八种主题与桌面端同名同逻辑、Liquid Glass 双守卫降级（iOS 26 glassEffect / 低版本 Material / Reduce Transparency 纯色面）、项目页 GitHub 仓库动态（手动触发、无凭据独立会话、拒绝重定向、错误不伪装成功）、任务页状态筛选与搜索、取消任务二次确认、同项目刷新合并防竞态。
+- 修复（Issue #5）：Windows 便携 ZIP 此前不含 dualagent-bridge.exe，干净环境无内置 Bridge 可用。现便携包分阶段打包 Bridge 至三处客户端候选查找位置，并对最终 ZIP 做归档内容断言（缺 Bridge 或主 exe 即构建失败）；已由 CI 构建产物实证（含断言的 Windows 构建通过、ZIP 内容核验含 Bridge）。
+- 修复：Windows UI 证据链三处缺陷——目标匹配运算符优先级错误、截图脚本吞掉 node 真实错误且不检测 WebView2 Runtime、工作流 before/after 共用一个工件等待截止。证据脚本已改为 Stage A/B 分阶段诊断；复跑已定案失败在 Stage A（打包应用未采纳 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS 注入的调试参数，CDP 端口从不打开），Windows 打包应用截图验收仍未通过，待应用侧受控调试入口方案，不记为通过。
+- 门禁：Tauri 命令 ACL 全链扩展为 132/132（新增 workspace_github_read 本地只读权限）；前端构建、命令守卫与 CI Test gate（含 cargo test、go test）在合并前全部通过。
+- 真机：0.2.2 原生 IPA 已在真实 iPhone 验证首页与 Bridge 在线（2026-12-02）；0.3.0 的真机逐页验收待安装本版 IPA 后执行。正式版（Latest）发布仍受仓库验收门禁约束：docs/acceptance.json 中真实账号与真机项未全部通过前，本版以 rc 预发布形式交付，版本号与产物均为 0.3.0。
+
 ## 0.2.2-beta.1（2026-12-02）
 
 - 严重修复：工具中心与协同平台的表单参数丢失。run() 进入 busy 状态时 paint() 以「处理中…」重建界面并销毁输入框，随后动作再读取表单值，导致浏览器类型、自定义 Chrome 路径、WebView 回退开关、Bridge 局域网 IP、配对设备名称、指定账号网络诊断，以及协同平台的工作模式、群组仓库/路径、记忆条目、总任务标题等参数全部读空。现已引入表单快照机制：重建前快照全部输入值、重建后回填，动作读取时元素不存在则回退快照；失败弹窗后界面恢复且输入保留。
