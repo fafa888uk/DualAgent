@@ -154,7 +154,11 @@ jobs:
           for archive in ./*.zip; do unzip -tq "$archive"; done
           work="$(mktemp -d)"
           unzip -q dualagent-bridge-linux-amd64.zip -d "$work"
-          "$work/dualagent-bridge-linux-amd64/dualagent-bridge" version
+          version=$("$work/dualagent-bridge-linux-amd64/dualagent-bridge" version)
+          printf 'Packaged Bridge version: %s\n' "$version"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$version" == "${GITHUB_REF_NAME#v}" ]]
+          fi
           sha256sum -- *.zip > SHA256SUMS-bridge.txt
       - uses: actions/upload-artifact@v4
         with:

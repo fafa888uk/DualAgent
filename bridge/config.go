@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const version = "1.0.0-dev"
+var version = "0.1.0-dev"
 
 var identifier = regexp.MustCompile("^[a-zA-Z0-9_-]{1,64}$")
 

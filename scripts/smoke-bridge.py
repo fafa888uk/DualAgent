@@ -130,13 +130,20 @@ def smoke(bridge, codex, folder, muse=None, device_auth=False):
 
         user_code = None
         if device_auth:
-            login_path = "/v1/accounts/second/login"
+            status, account = api("/v1/accounts", token, "POST", b'{"name":"Device preflight"}')
+            assert status == 201 and account.get("id", "").startswith("codex_")
+            login_path = "/v1/accounts/" + account["id"] + "/login"
             status, result = api(login_path, token, "POST", b"")
             assert status == 200 and result.get("state") == "awaiting", f"Official device authorization failed ({status})"
             assert result.get("verificationUrl") == "https://auth.openai.com/codex/device"
             user_code = result.get("userCode")
             assert user_code and user_code not in json.dumps(api(login_path, token)[1])
-            print("PASS official ChatGPT device authorization opened and polling did not expose the code")
+            assert (homes / account["id"]).is_dir()
+            print("PASS new isolated account opened official ChatGPT device authorization without exposing the code")
+        else:
+            assert api("/v1/accounts", token, "POST", b'{"name":"Device preflight"}')[0] == 403
+            assert api("/v1/accounts/second/login", token, "POST", b"")[0] == 403
+            print("PASS paired device without authorization scope cannot create accounts or request codes")
 
         device = local("device-list").split()[0]
         local("device-revoke", "-device", device)

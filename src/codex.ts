@@ -120,6 +120,7 @@ class CodexPanel {
   private mode: PanelMode = "develop";
   private polling = false;
   private busy = false;
+  private retryRestore = false;
   private pendingStart?: { key: string; id: string };
   private onMemberRegistered?: (state: ManagerSnapshot) => void;
   private onAuthorized?: () => void;
@@ -242,6 +243,7 @@ class CodexPanel {
         this.cursor = 0;
         this.models = [];
         this.pendingStart = undefined;
+        this.retryRestore = false;
         this.authorizingAccount = undefined;
         this.login.replaceChildren();
         this.pairing.value = "";
@@ -342,6 +344,9 @@ class CodexPanel {
       if (this.authorizingAccount) void this.pollAuthorization();
     }, 1500);
     setInterval(() => {
+      if (this.retryRestore && !this.info && this.root.isConnected && !document.hidden) void this.restore(false);
+    }, 15000);
+    setInterval(() => {
       if (this.root.isConnected && !document.hidden && this.info) void this.loadAccount();
     }, 300000);
   }
@@ -405,13 +410,16 @@ class CodexPanel {
     this.busy = true;
     try {
       const info = await invoke<Info | null>("restore_codex_bridge");
+      this.retryRestore = false;
       if (info) {
         this.connected(info);
       } else if (showMissing) {
         this.status.textContent = "本机没有保存的开发设备连接。";
       }
     } catch (error) {
-      this.status.textContent = String(error);
+      const message = String(error);
+      this.retryRestore = message === "无法连接 Bridge。请检查网络和 TLS 证书。" || message === "Bridge 响应中断";
+      this.status.textContent = this.retryRestore ? `${message} 将自动重连。` : message;
     } finally {
       this.busy = false;
     }
@@ -419,6 +427,7 @@ class CodexPanel {
 
   private connected(info: Info): void {
     this.info = info;
+    this.retryRestore = false;
     this.generation++;
     options(this.account, info.accounts);
     options(this.project, info.projects);
@@ -444,7 +453,7 @@ class CodexPanel {
         return;
       }
       if (!result.account) {
-        this.quota.append(node("p", "尚未登录。请在电脑上运行 Bridge 的 login 命令。"));
+        this.quota.append(node("p", "尚未登录。使用上方的 ChatGPT 登录，或从开发电脑发起官方授权。"));
         return;
       }
       this.quota.append(node("p", [result.account.email, result.account.planType].filter(Boolean).join(" · ")));
