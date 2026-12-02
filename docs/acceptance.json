@@ -1,16 +1,72 @@
 [
-  {"id": 1, "status": "pending", "evidence": ""},
-  {"id": 2, "status": "pending", "evidence": ""},
-  {"id": 3, "status": "pending", "evidence": ""},
-  {"id": 4, "status": "pending", "evidence": ""},
-  {"id": 5, "status": "pending", "evidence": ""},
-  {"id": 6, "status": "pending", "evidence": ""},
-  {"id": 7, "status": "pending", "evidence": ""},
-  {"id": 8, "status": "pending", "evidence": ""},
-  {"id": 9, "status": "pending", "evidence": ""},
-  {"id": 10, "status": "pending", "evidence": ""},
-  {"id": 11, "status": "pending", "evidence": ""},
-  {"id": 12, "status": "pending", "evidence": ""},
-  {"id": 13, "status": "pending", "evidence": ""},
-  {"id": 14, "status": "pending", "evidence": ""}
+  {
+    "id": 1,
+    "status": "pending_real_account",
+    "evidence": "账号隔离目录与每账号独立配置已实现并由单元测试覆盖；两个真实 Muse 账号独立登录未执行（需账号所有者本人登录）。"
+  },
+  {
+    "id": 2,
+    "status": "partial",
+    "evidence": "两套隔离目录、未登录拒绝行为、官方设备授权入口已验证（Bridge 冒烟与协议测试）；两个真实 Codex 账号完成授权未执行。"
+  },
+  {
+    "id": 3,
+    "status": "partial",
+    "evidence": "Bridge 测试验证跨账号任务恢复被拒、任务按设备与账号隔离（Go 测试通过）；两种服务的真实会话隔离未验证。"
+  },
+  {
+    "id": 4,
+    "status": "pending_real_account",
+    "evidence": "官方 Codex 额度查询与缺失状态已接入；真实套餐额度与重置时间未用真实账号验证，不显示伪造额度。"
+  },
+  {
+    "id": 5,
+    "status": "partial",
+    "evidence": "Bridge 协议集成测试 2026-12-02 本机实跑 11/11 通过（配对交换、记忆增量与冲突、交接提交、任务控制）；iPhone 真机远程操作未验证。"
+  },
+  {
+    "id": 6,
+    "status": "partial",
+    "evidence": "群组自动初始化与自动组队已实现并有单元测试（构建 #20 Test gate 77 项全过）；Muse 与 Codex 双服务真实同群联调未执行。"
+  },
+  {
+    "id": 7,
+    "status": "partial",
+    "evidence": "调度器状态机、租约、心跳、幂等与交接协议端点已由单元测试和 Bridge 实测覆盖；真实双服务 A2A 接力未执行。"
+  },
+  {
+    "id": 8,
+    "status": "pending_real_device",
+    "evidence": "任务由主机 Bridge 进程持有（设计事实）；iPhone 锁屏后任务持续与完成通知未真机验证。"
+  },
+  {
+    "id": 9,
+    "status": "partial",
+    "evidence": "调度器租约回收、掉线替补、重启后任务回队列由单元测试覆盖，协议层断线后按任务查询已测；真机断网重连未验证。"
+  },
+  {
+    "id": 10,
+    "status": "partial",
+    "evidence": "v0.2.0 原生 IPA 已产出并核验：版本 0.2.0/20000、Bundle ID io.github.fafa888uk.dualagent、arm64、未签名，SHA256 431265ce678c139f2419f2b9a619517d95b51ac4b99203006c5b78d3a51cdc9a；iPhone 自签安装未执行。"
+  },
+  {
+    "id": 11,
+    "status": "partial",
+    "evidence": "Windows 产物已从构建 #20 下载并核验：NSIS 安装器与便携版 SHA256 与 CI 清单一致，便携版主程序为 x86-64 PE32+ GUI 可执行文件；Windows 实机安装与启动未验证。"
+  },
+  {
+    "id": 12,
+    "status": "partial",
+    "evidence": "凭证 AES-256-GCM 加密落盘（旧明文自动迁移）、LAN 令牌 PBKDF2-120k、Bridge 审计不记录令牌原文已实现并测试覆盖；目标系统凭证存储完整审计未做。"
+  },
+  {
+    "id": 13,
+    "status": "pending_real_device",
+    "evidence": "布局与性能待 iOS、Windows、macOS 真机回归；CI 仅证明可编译与单元测试通过。"
+  },
+  {
+    "id": 14,
+    "status": "in_progress",
+    "evidence": "本文件为 2026-12-02 回填的真实证据；正式版待第 1-13 项中真实账号与真机项全部补齐后发布。"
+  }
 ]
