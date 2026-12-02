@@ -48,28 +48,51 @@ final class AppState: ObservableObject {
         }
     }
 
+    private var generation = 0
+    private var pendingRefresh: Task<Void, Never>?
+    private var pendingProject: String?
+
+    func resetConnectionData() {
+        generation += 1; pendingRefresh?.cancel(); pendingRefresh = nil; pendingProject = nil
+        jobs = []; memoryEntries = []; memoryWatermark = 0; lastError = nil
+        connection = api.isPaired ? .unknown : .unpaired
+    }
+
     func refresh() async {
-        guard api.isPaired else { connection = .unpaired; return }
-        do {
-            jobs = try await api.jobs()
-            connection = .online
-            lastError = nil
-            if !projectId.isEmpty {
-                let delta = try await api.memoryDelta(projectId: projectId, since: memoryWatermark)
-                for entry in delta.entries {
-                    if let idx = memoryEntries.firstIndex(where: { $0.id == entry.id }) {
-                        memoryEntries[idx] = entry
-                    } else {
-                        memoryEntries.append(entry)
-                    }
-                    memoryWatermark = max(memoryWatermark, entry.seq)
+        guard api.isPaired else { resetConnectionData(); return }
+        let project = projectId
+        if let pendingRefresh, pendingProject == project { await pendingRefresh.value; return }
+        generation += 1
+        let ticket = generation
+        pendingRefresh?.cancel()
+        pendingProject = project
+        let task = Task { @MainActor in
+            defer { if generation == ticket { pendingRefresh = nil; pendingProject = nil } }
+            do {
+                let fresh = try await api.jobs()
+                guard ticket == generation, api.isPaired, project == projectId else { return }
+                if fresh != jobs { jobs = fresh }
+                connection = .online; lastError = nil
+                guard !project.isEmpty else { return }
+                let delta = try await api.memoryDelta(projectId: project, since: memoryWatermark)
+                guard ticket == generation, api.isPaired, project == projectId, delta.projectId == project else { return }
+                let entries = delta.entries.filter { $0.projectId == project }
+                guard !entries.isEmpty else { return }
+                var indexed = Dictionary(memoryEntries.map { ($0.id,$0) }, uniquingKeysWith: { _, newer in newer })
+                var watermark = memoryWatermark
+                for entry in entries {
+                    if entry.deleted { indexed.removeValue(forKey: entry.id) } else { indexed[entry.id] = entry }
+                    watermark = max(watermark, entry.seq)
                 }
-                memoryEntries.sort { $0.seq < $1.seq }
+                memoryEntries = indexed.values.sorted { $0.seq < $1.seq }; memoryWatermark = watermark
+            } catch {
+                guard ticket == generation, !Task.isCancelled else { return }
+                connection = .offline
+                lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             }
-        } catch {
-            connection = .offline
-            lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
+        pendingRefresh = task
+        await task.value
     }
 
     func control(jobId: String, action: String) async {

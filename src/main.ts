@@ -5,6 +5,9 @@ import { mountCodexPanel } from "./codex";
 import { openToolsCenter } from "./tools";
 import { openPlatformCenter } from "./platform";
 import "./styles.css";
+import "./ui/workspace.css";
+import { themes, isAppearance, validHex, rail, home, appearancePicker } from "./ui/design";
+import { HistoryWindow } from "./ui/history";
 import type {
   AccountKey,
   AccountRecord,
@@ -125,7 +128,9 @@ const ICON_PROXY_STATUS = `<svg viewBox="0 0 16 16" width="13" height="13" fill=
 
 type ModalMode =
   | { kind: "none" }
-  | { kind: "codex" }
+  | { kind: "home" }
+  | { kind: "appearance" }
+  | { kind: "codex"; panel?: "develop" | "projects" | "tasks" }
   | ({ kind: "add"; providerId: ProviderId } & AccountDraft)
   | ({ kind: "rename"; account: AccountRecord } & AccountDraft)
   | { kind: "remove"; account: AccountRecord }
@@ -362,36 +367,24 @@ const THEME_STORAGE_KEY = "maam_theme_mode";
 const systemDarkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 let themeMode: ThemeMode = loadSavedThemeMode();
 
-function loadSavedThemeMode(): ThemeMode {
-  try {
-    const raw = localStorage.getItem(THEME_STORAGE_KEY);
-    if (raw === "light" || raw === "dark" || raw === "oled" || raw === "system") {
-      return raw;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return "system";
-}
-
+function readAppearance(key: string): string | null { try { return localStorage.getItem(key); } catch { return null; } }
+function loadSavedThemeMode(): ThemeMode { const raw = readAppearance(THEME_STORAGE_KEY); return isAppearance(raw) ? raw : "system"; }
+let brandHex = validHex(readAppearance("da.brand"));
+const historyWindow = new HistoryWindow();
+let accountFilter = {provider:"", query:""};
+document.documentElement.dataset.rail = readAppearance("da.rail") ?? "auto";
 function effectiveTheme(): "light" | "dark" {
-  if (themeMode === "system") {
-    return systemDarkQuery.matches ? "dark" : "light";
-  }
-  return themeMode === "oled" ? "dark" : themeMode;
+  if (themeMode === "system" || themeMode === "custom") return systemDarkQuery.matches ? "dark" : "light";
+  return ["dark","oled","aurora","graphite"].includes(themeMode) ? "dark" : "light";
 }
-
 function applyTheme(): void {
-  document.documentElement.dataset.theme = effectiveTheme();
-  document.documentElement.toggleAttribute("data-oled", themeMode === "oled");
+  const root = document.documentElement;
+  root.dataset.theme = effectiveTheme();
+  root.dataset.appearance = themeMode;
+  root.toggleAttribute("data-oled",themeMode === "oled");
+  root.style.setProperty("--ws-brand-color",brandHex);
 }
-
-function themeLabel(mode: ThemeMode): string {
-  if (mode === "oled") return "纯黑";
-  if (mode === "dark") return "深色";
-  if (mode === "light") return "浅色";
-  return "跟随";
-}
+function themeLabel(mode: ThemeMode): string { return themes[mode]; }
 
 function themeIcon(mode: ThemeMode): string {
   if (mode === "dark" || mode === "oled") return ICON_THEME_DARK;
@@ -399,27 +392,9 @@ function themeIcon(mode: ThemeMode): string {
   return ICON_THEME_SYSTEM;
 }
 
-function cycleThemeMode(): void {
-  const modes: ThemeMode[] = ["system", "light", "dark", "oled"];
-  themeMode = modes[(modes.indexOf(themeMode) + 1) % modes.length];
-  try {
-    localStorage.setItem(THEME_STORAGE_KEY, themeMode);
-  } catch {
-    // ignore storage errors
-  }
-  applyTheme();
-  rerenderPreservingScroll();
-}
-
+function cycleThemeMode(): void { void setModal({kind:"appearance"}); }
 applyTheme();
-systemDarkQuery.addEventListener("change", () => {
-  if (themeMode === "system") {
-    applyTheme();
-    if (snapshot) {
-      rerenderPreservingScroll();
-    }
-  }
-});
+systemDarkQuery.addEventListener("change", applyTheme);
 
 let snapshot: ManagerSnapshot | null = null;
 let modal: ModalMode = { kind: "none" };
@@ -1555,12 +1530,15 @@ function formatGroupPickerHint(
 function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   const platform = state.platform;
   if (modal.kind === "none") return "";
+  if (modal.kind === "home" || modal.kind === "appearance") {
+    return '<div class="da-codex-overlay"><section role="dialog" aria-modal="true" aria-label="'+(modal.kind==="home"?"开发工作台":"外观")+'" class="ws-dialog"><button id="da-close-codex" class="mini-btn" type="button">返回工作区</button>'+(modal.kind==="home"?home(state):appearancePicker(themeMode,brandHex))+'</section></div>';
+  }
   if (modal.kind === "codex") {
     return `
       <div class="da-codex-overlay">
         <section class="modal-card da-codex-modal" role="dialog" aria-modal="true" aria-label="Codex 开发中心">
           <button id="da-close-codex" class="mini-btn" type="button">关闭开发中心</button>
-          <div data-codex-panel="develop"></div>
+          <div data-codex-panel="${modal.panel ?? "develop"}"></div>
         </section>
       </div>`;
   }
@@ -3245,6 +3223,7 @@ function renderMiddleContent(state: ManagerSnapshot, provider: ProviderInfo): st
       </div>
       <div class="header-actions">${headerBtnHtml}</div>
     </div>
+    ${!isMobile && providerAccounts.length ? '<label class="ws-search">'+ICON_SEARCH+'<input id="ws-account-query" aria-label="搜索当前服务的账号" type="search" placeholder="搜索账号" value="'+escapeHtml(accountFilter.provider===provider.id?accountFilter.query:"")+'"></label><small id="ws-filter-empty" hidden>未找到匹配的账号</small>':""}
     ${listToolbarHtml}
     ${noticeHtml}
     ${conflictsHtml}
@@ -3393,6 +3372,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
       )
     : allMessages;
   const draftKey = `${cfg.providerId}:${cfg.uuid}`;
+  const page = historyWindow.page("direct:"+draftKey, messages);
   const draftVal = cueDirectDrafts[draftKey] ?? "";
   const attached = directAttachedFiles[draftKey] ?? [];
   const supportsBinaryUpload = cfg.providerId === "hark" || cfg.providerId === "muse";
@@ -3417,7 +3397,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
             <div class="group-empty-desc">关键词「${escapeHtml(directSearchQuery)}」无命中结果。</div>
           </div>
         `
-        : messages
+        : page.rows
             .map((msg) => {
               const showTimeDivider = shouldShowChatTimeDivider(prevDirectMsgMs, msg.createdAtMs);
               prevDirectMsgMs = msg.createdAtMs;
@@ -3608,7 +3588,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
       }
       ${cfg.drawerHtml ?? ""}
       ${cueStageError ? `<div class="update-error-box cue-direct-err" role="alert">${escapeHtml(cueStageError)}</div>` : ""}
-      <div class="group-messages" data-chat-scroll-key="direct:${escapeHtml(cfg.providerId)}:${escapeHtml(cfg.uuid)}">${msgsHtml}</div>
+      <div class="group-messages" data-chat-scroll-key="direct:${escapeHtml(cfg.providerId)}:${escapeHtml(cfg.uuid)}">${olderButton(page.hidden)}${msgsHtml}</div>
       <div class="group-composer cue-direct-composer">
         ${attachRowHtml}
         <input id="direct-file-input" type="file"${fileAcceptAttr} multiple hidden />
@@ -3941,10 +3921,7 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
 
   return `
     <main class="right-placeholder">
-      <div class="stage-card">
-        <div class="stage-logo-tile">${renderProviderLogo(provider)}</div>
-        <div class="placeholder-title">${escapeHtml(provider.name)}</div>
-        <div class="placeholder-desc">从左侧选择一个账号进入对话，或新建账号开启独立隔离登录。</div>
+      <div class="ws-landing">${home(state)}
         <button id="stage-add-btn" class="btn primary" type="button">+ 新增 ${escapeHtml(provider.shortName)} 账号</button>
       </div>
     </main>
@@ -4631,6 +4608,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       )
     : activeGroup.messages;
 
+  const page = historyWindow.page("group:"+activeGroup.id, visibleGroupMessages);
   let prevGroupMsgMs: number | null = null;
   const msgsHtml =
     activeGroup.messages.length === 0
@@ -4647,7 +4625,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             <div class="group-empty-desc">关键词「${escapeHtml(groupSearchQuery)}」无命中结果。</div>
           </div>
         `
-        : visibleGroupMessages
+        : page.rows
             .map((msg: GroupChatMessage) => {
             const showTimeDivider = shouldShowChatTimeDivider(prevGroupMsgMs, msg.createdAtMs);
             prevGroupMsgMs = msg.createdAtMs;
@@ -4887,7 +4865,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             </div>`
           : ""
       }
-      <div class="group-messages" data-chat-scroll-key="group:${escapeHtml(activeGroup.id)}">${msgsHtml}</div>
+      <div class="group-messages" data-chat-scroll-key="group:${escapeHtml(activeGroup.id)}">${olderButton(page.hidden)}${msgsHtml}</div>
       <div class="group-composer">
         <div class="group-workflow-bar">
           <div class="workflow-mode-group">
@@ -4975,6 +4953,7 @@ function render(): void {
 
   const focusedInput = document.activeElement;
   const preservedInputIds = new Set([
+    "ws-account-query",
     "modal-alias-input",
     "modal-proxy-input",
     "modal-timezone-input",
@@ -5072,65 +5051,9 @@ function render(): void {
   } else {
     root.innerHTML = `
       <div class="desktop-shell">
-        <aside class="service-rail">
-          <div class="rail-brand" title="DualAgent · Muse 与 Codex">
-            <img src="/logos/app-logo.svg" alt="DualAgent" class="rail-brand-img" draggable="false" />
-          </div>
-          <div class="rail-divider"></div>
-          <div class="rail-providers">
-            <button id="group-chat-rail-btn" class="rail-btn ${isGroupsView ? "active" : ""}" title="多账号群聊（桌面端）" type="button">
-              <div class="rail-logo-box rail-group-icon">${ICON_GROUP}${anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</div>
-              <span class="rail-label">群聊</span>
-            </button>
-            <div class="rail-divider"></div>
-            ${snapshot.providers
-              .map(
-                (p) => `
-                <button class="rail-btn ${!isGroupsView && p.id === provider.id ? "active" : ""} ${!p.enabled ? "disabled" : ""}" data-provider="${escapeHtml(p.id)}" title="${escapeHtml(p.name)}" type="button">
-                  <div class="rail-logo-box">${renderProviderLogo(p, "rail-logo-img")}</div>
-                  <span class="rail-label">${escapeHtml(p.shortName)}</span>
-                  ${!p.enabled ? `<span class="rail-pending-tag">待接入</span>` : ""}
-                </button>
-              `
-              )
-              .join("")}
-          </div>
-          <div class="rail-footer">
-            <button class="rail-util-btn" data-open-codex type="button" title="Codex 开发中心">
-              ${ICON_SETTINGS}
-              <span class="rail-util-label">Codex</span>
-            </button>
-            <button
-              id="sync-btn"
-              class="rail-util-btn"
-              title="跨设备多端加密同步"
-              type="button"
-            >
-              ${ICON_SYNC}
-              <span class="rail-util-label">同步</span>
-            </button>
-            <button
-              id="settings-btn"
-              class="rail-util-btn ${snapshot.globalShortcutError ? "has-warn" : ""}"
-              title="${snapshot.globalShortcutError ? escapeHtml(snapshot.globalShortcutError) : "托盘常驻与全局快捷键设置"}"
-              type="button"
-            >
-              ${ICON_SETTINGS}
-              <span class="rail-util-label">设置</span>
-              ${snapshot.globalShortcutError ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}
-            </button>
-            <button
-              id="theme-toggle-btn"
-              class="rail-util-btn"
-              title="外观主题：${themeLabel(themeMode)}（点击切换）"
-              type="button"
-            >
-              ${themeIcon(themeMode)}
-              <span class="rail-util-label">${themeLabel(themeMode)}</span>
-            </button>
-          </div>
-        </aside>
+        ${rail(modal.kind === "home" ? "home" : modal.kind === "settings" ? "settings" : modal.kind === "codex" ? (modal.panel ?? "codex") : isGroupsView ? "messages" : "accounts", anyGroupNeedsAuth)}
         <section class="middle-column">
+          ${snapshot.providers.length > 1 && !isGroupsView ? '<label class="ws-provider">服务 <select id="ws-provider">'+snapshot.providers.map(p=>'<option value="'+escapeHtml(p.id)+'" '+(p.id===provider.id?'selected':'')+'>'+escapeHtml(p.name)+'</option>').join('')+'</select></label>':""}
           ${isGroupsView ? renderGroupMiddleContent(snapshot, provider) : renderMiddleContent(snapshot, provider)}
         </section>
         ${isGroupsView ? renderGroupRightStage(snapshot) : renderRightStage(snapshot, provider)}
@@ -5172,7 +5095,50 @@ function render(): void {
   shouldAnimateModal = false;
 }
 
+function olderButton(hidden:number):string { return hidden ? '<button class="ws-older" type="button" data-ws-older>查看更早消息 · '+hidden+' 条</button>' : ''; }
 function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+  document.querySelector<HTMLElement>("[data-ws-older]")?.addEventListener("click", ev => {
+    const box = (ev.currentTarget as HTMLElement).closest<HTMLElement>("[data-chat-scroll-key]");
+    if (!box?.dataset.chatScrollKey) return;
+    const key = box.dataset.chatScrollKey, oldHeight = box.scrollHeight, oldTop = box.scrollTop;
+    historyWindow.more(key); render();
+    const next = document.querySelector<HTMLElement>("[data-chat-scroll-key]");
+    if(next?.dataset.chatScrollKey === key) next.scrollTop = oldTop + next.scrollHeight - oldHeight;
+  });
+  const themeChoice=document.querySelector<HTMLSelectElement>("#ws-theme"), brand=document.querySelector<HTMLInputElement>("#ws-color");
+  const saveAppearance=()=>{ if(!themeChoice || !brand || !isAppearance(themeChoice.value))return;
+    themeMode=themeChoice.value; brandHex=validHex(brand.value); applyTheme();
+    const note=document.getElementById("ws-theme-status");
+    try { localStorage.setItem(THEME_STORAGE_KEY,themeMode); localStorage.setItem("da.brand",brandHex); if(note)note.textContent="已保存到此设备"; }
+    catch { if(note)note.textContent="本次已应用，但此设备未能保存设置"; }
+  };
+  if(themeChoice)themeChoice.onchange=saveAppearance;
+  if(brand)brand.onchange=()=>{if(themeChoice)themeChoice.value="custom";saveAppearance();};
+  const search=document.querySelector<HTMLInputElement>("#ws-account-query");
+  if(search){
+    const rows=Array.from(document.querySelectorAll<HTMLElement>(".account-list .account-row"),row=>({row,name:row.querySelector(".account-alias")?.textContent?.toLocaleLowerCase()??""}));
+    const filter=()=>{const q=search.value.trim().toLocaleLowerCase(); accountFilter={provider:provider.id,query:search.value};let visible=0;
+      for(const {row,name} of rows){row.hidden=!name.includes(q);if(!row.hidden)visible++;}
+      const empty=document.getElementById("ws-filter-empty");if(empty)empty.hidden=visible!==0;
+    };search.oninput=filter;filter();
+  }
+  const service=document.querySelector<HTMLSelectElement>("#ws-provider");
+  if(service)service.onchange=()=>{void callCommand("select_provider",{providerId:service.value});};
+  document.querySelectorAll<HTMLButtonElement>("[data-ws]").forEach(button=>{
+    const id=button.dataset.ws;
+    if(id==="messages"){button.id="group-chat-rail-btn";return;}
+    if(id==="settings"){button.id="settings-btn";return;}
+    if(id==="sync"){button.id="sync-btn";return;}
+    button.onclick=async()=>{
+      if(id==="rail"){const root=document.documentElement; const expanded=getComputedStyle(root).getPropertyValue("--ws-expanded").trim()==="1"; root.dataset.rail=expanded?"compact":"wide";try{localStorage.setItem("da.rail",root.dataset.rail);}catch{} return;}
+      if(id==="home" || id==="palette"){await setModal({kind:id==="home"?"home":"appearance"});return;}
+      if(id==="codex" || id==="projects"){await setModal({kind:"codex",panel:id==="projects"?"projects":"develop"});return;}
+      if(modal.kind!=="none")await setModal({kind:"none"});
+      if(id==="accounts"){if(viewMode==="groups"){viewMode="provider";await callCommand("select_provider",{providerId:provider.id});} return;}
+      if(id==="team" || id==="tasks" || id==="builds")await openPlatformCenter(id==="team"?"groups":id==="tasks"?"tasks":"quota");
+      if(id==="bridge")await openToolsCenter("bridge");
+    };
+  });
   document.querySelector<HTMLButtonElement>("[data-open-quota]")?.addEventListener("click", () => {
     mobileTab = "quota";
     render();

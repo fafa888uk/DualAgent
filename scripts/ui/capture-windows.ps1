@@ -1,0 +1,54 @@
+param([Parameter(Mandatory)][string]$Archive,[Parameter(Mandatory)][string]$Label)
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') { throw 'Only use an ephemeral Windows CI desktop; never run against personal profiles.' }
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class WorkspaceWin {
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int mode);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int t,bool paint);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+}
+"@
+[void][WorkspaceWin]::SetProcessDPIAware()
+$out = Join-Path $PWD 'ui-evidence'
+New-Item -ItemType Directory -Force $out | Out-Null
+$folder = Join-Path $env:RUNNER_TEMP "ui-run-$Label"
+Expand-Archive -LiteralPath $Archive -DestinationPath $folder
+$exe = Get-Item -LiteralPath (Join-Path $folder 'multi-agent-account-manager.exe')
+$watch=[Diagnostics.Stopwatch]::StartNew()
+$p=Start-Process -FilePath $exe.FullName -WorkingDirectory $folder -PassThru
+try {
+    do { Start-Sleep -Milliseconds 80; $p.Refresh(); if ($p.HasExited) {throw "Application exited: $($p.ExitCode)"} }
+    until ($p.MainWindowHandle -ne 0 -or $watch.Elapsed.TotalSeconds -gt 75)
+    $ms=$watch.ElapsedMilliseconds; $h=$p.MainWindowHandle
+    if($h -eq 0){throw 'No native application window'}
+    [void][WorkspaceWin]::ShowWindow($h,9)
+    $screen=[Windows.Forms.Screen]::PrimaryScreen.Bounds
+    foreach($size in @(@(1050,740),@(800,600))){
+      $width=[Math]::Min($size[0],$screen.Width-16); $height=[Math]::Min($size[1],$screen.Height-16)
+      [void][WorkspaceWin]::MoveWindow($h,4,4,$width,$height,$true)
+      [void][WorkspaceWin]::SetForegroundWindow($h)
+      Start-Sleep -Seconds 3
+      if([WorkspaceWin]::GetForegroundWindow() -ne $h){throw 'Capture skipped: application is not the foreground window'}
+      $rect=New-Object WorkspaceWin+R
+      if(![WorkspaceWin]::GetWindowRect($h,[ref]$rect)){throw 'No window bounds'}
+      $capture=[Drawing.Rectangle]::Intersect($screen,[Drawing.Rectangle]::FromLTRB($rect.Left,$rect.Top,$rect.Right,$rect.Bottom))
+      $bitmap=New-Object Drawing.Bitmap $capture.Width,$capture.Height
+      $g=[Drawing.Graphics]::FromImage($bitmap)
+      try {
+        $g.CopyFromScreen($capture.Location,[Drawing.Point]::Empty,$capture.Size)
+        $colors=[Collections.Generic.HashSet[int]]::new()
+        for($x=25;$x -lt $bitmap.Width-10;$x+=11){for($y=55;$y -lt $bitmap.Height-10;$y+=11){[void]$colors.Add($bitmap.GetPixel($x,$y).ToArgb())}}
+        if($colors.Count -lt 8){throw 'Capture indistinguishable from a blank desktop'}
+        $bitmap.Save((Join-Path $out "$Label-$width-$height.png"),[Drawing.Imaging.ImageFormat]::Png)
+      } finally {$g.Dispose();$bitmap.Dispose()}
+    }
+    [pscustomobject]@{label=$Label;metric='process start to first nonzero main window handle (not interactive)';ms=$ms;archiveSHA256=(Get-FileHash -LiteralPath $Archive).Hash;screen=$screen.ToString()} | ConvertTo-Json | Set-Content (Join-Path $out "$Label.json")
+} finally { if(!$p.HasExited){Stop-Process -InputObject $p -Force} }

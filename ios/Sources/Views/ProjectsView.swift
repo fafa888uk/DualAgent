@@ -7,8 +7,8 @@ import SwiftUI
 struct ProjectsView: View {
     @EnvironmentObject var state: AppState
 
-    private var projects: [String] {
-        Array(Set(state.jobs.map { $0.project }.filter { !$0.isEmpty })).sorted()
+    private var grouped: [String: [BridgeJob]] {
+        Dictionary(grouping: state.jobs.filter { !$0.project.isEmpty }, by: \.project)
     }
 
     private var outcomes: [MemoryEntry] {
@@ -20,11 +20,13 @@ struct ProjectsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     ConnectionBanner()
 
+                    let jobsByProject = grouped
+                    let projects = jobsByProject.keys.sorted()
                     if projects.isEmpty && state.projectId.isEmpty {
-                        Text("暂无项目数据。先在「群组」页绑定项目，或等待 Bridge 任务产生记录。")
+                        Text("暂无项目数据。先在「团队」页绑定项目，或等待 Bridge 任务产生记录。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
 
@@ -32,7 +34,7 @@ struct ProjectsView: View {
                         GlassCard {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(project).font(.headline)
-                                let jobs = state.jobs.filter { $0.project == project }
+                                let jobs = jobsByProject[project] ?? []
                                 Text("任务 \(jobs.count) · 执行中 \(jobs.filter { $0.state == "running" }.count) · 失败 \(jobs.filter { $0.state == "failed" }.count)")
                                     .font(.footnote).foregroundStyle(.secondary)
                                 Text("构建由桌面端按额度台账调度（GitHub Actions 免费 Runner 优先），手机端可查看结果与日志摘要。")
@@ -56,6 +58,7 @@ struct ProjectsView: View {
                 }
                 .padding()
             }
+            .modifier(WorkspaceCanvas())
             .navigationTitle("项目")
             .refreshable { await state.refresh() }
         }

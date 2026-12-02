@@ -1,7 +1,7 @@
 // Modified for DualAgent. See LICENSE and NOTICE.
 export type ProviderId = string;
 export type AuthState = "unknown" | "authenticated" | "logged_out";
-export type ThemeMode = "system" | "light" | "dark" | "oled";
+export type ThemeMode = import("./ui/design").Appearance;
 
 export interface AccountKey {
   providerId: ProviderId;

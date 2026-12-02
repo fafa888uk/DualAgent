@@ -32,20 +32,25 @@ struct DualAgentApp: App {
 /// - Runtime: even when built with the iOS 26 SDK, devices below iOS 26
 ///   must take the Material path.
 struct GlassCard<Content: View>: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ViewBuilder var content: Content
 
     var body: some View {
+        if reduceTransparency {
+            content.padding(14).background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+        } else {
 #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             content
                 .padding(14)
-                .glassEffect(.regular.tint(.indigo.opacity(0.12)), in: .rect(cornerRadius: 18))
+                .glassEffect(.regular, in: .rect(cornerRadius: 18))
         } else {
             materialSurface
         }
 #else
         materialSurface
 #endif
+        }
     }
 
     private var materialSurface: some View {
@@ -91,6 +96,9 @@ struct ConnectionBanner: View {
 }
 
 struct RootView: View {
+    @AppStorage("da.theme") private var theme: WorkspaceTheme = .system
+    @AppStorage("da.brand") private var hex = "4268b4"
+    @Environment(\.colorScheme) private var scheme
     @EnvironmentObject var state: AppState
 
     var body: some View {
@@ -110,18 +118,19 @@ struct RootView: View {
             } else {
                 TabView {
                     HomeView()
-                        .tabItem { Label("首页", systemImage: "house.fill") }
+                        .tabItem { Label("消息", systemImage: "bubble.left.and.bubble.right") }
                     GroupsView()
-                        .tabItem { Label("群组", systemImage: "person.3.fill") }
+                        .tabItem { Label("团队", systemImage: "person.3") }
+                    ProjectsView()
+                        .tabItem { Label("项目", systemImage: "folder") }
                     TasksView()
                         .tabItem { Label("任务", systemImage: "checklist") }
-                    ProjectsView()
-                        .tabItem { Label("项目", systemImage: "folder.fill") }
                     MeView()
                         .tabItem { Label("我的", systemImage: "person.crop.circle") }
                 }
-                .tint(.indigo)
             }
         }
+        .preferredColorScheme(theme.scheme)
+        .tint(theme.tint(hex, dark: (theme.scheme ?? scheme) == .dark))
     }
 }

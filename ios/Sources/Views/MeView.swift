@@ -3,6 +3,8 @@ import SwiftUI
 /// Me: pairing & device management, security options, version info.
 struct MeView: View {
     @EnvironmentObject var state: AppState
+    @State private var confirmUnpair = false
+    @State private var pairing = false
     @State private var showScanner = false
     @State private var manualPairing: String = ""
     @State private var pairNote: String?
@@ -10,7 +12,8 @@ struct MeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    WorkspaceAppearance()
                     GlassCard {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("设备配对").font(.headline)
@@ -18,9 +21,7 @@ struct MeView: View {
                                 Label("已配对 Bridge：\(state.api.baseURL ?? "")", systemImage: "checkmark.circle.fill")
                                     .font(.footnote).foregroundStyle(.green)
                                 Button("解绑本机（撤销本地令牌）", role: .destructive) {
-                                    state.api.unpair()
-                                    state.unlocked = true
-                                    Task { await state.refresh() }
+                                    confirmUnpair = true
                                 }
                                 Text("解绑只清除本机 Keychain 中的令牌；如需彻底撤销，请同时在 Windows 端 Bridge 设备列表中撤销本设备。")
                                     .font(.caption).foregroundStyle(.secondary)
@@ -41,7 +42,8 @@ struct MeView: View {
                                 Button("用粘贴内容配对") {
                                     Task { await pair(raw: manualPairing) }
                                 }
-                                .disabled(manualPairing.isEmpty)
+                                .disabled(manualPairing.isEmpty || pairing)
+                                if pairing { ProgressView("正在配对…") }
                             }
                             if let pairNote {
                                 Text(pairNote).font(.footnote).foregroundStyle(.secondary)
@@ -61,7 +63,7 @@ struct MeView: View {
                     GlassCard {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("关于").font(.headline)
-                            Text("DualAgent iOS v0.2.0 · 统一协议 v1")
+                            Text("DualAgent iOS \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知") · 统一协议 v1")
                                 .font(.footnote).foregroundStyle(.secondary)
                             Text("更新遵循 iOS 实际签名与安装机制：未签名 IPA 需自签后安装，本应用不会承诺绕过系统限制静默更新。")
                                 .font(.caption).foregroundStyle(.secondary)
@@ -70,7 +72,13 @@ struct MeView: View {
                 }
                 .padding()
             }
+            .scrollDismissesKeyboard(.interactively)
+            .modifier(WorkspaceCanvas())
             .navigationTitle("我的")
+            .confirmationDialog("确认清除本机配对令牌？", isPresented: $confirmUnpair) {
+                Button("解绑本机", role: .destructive) { state.api.unpair(); state.resetConnectionData(); state.unlocked = true; Task { await state.refresh() } }
+                Button("取消", role: .cancel) {}
+            }
             .sheet(isPresented: $showScanner) {
                 PairingScannerView { raw in
                     showScanner = false
@@ -81,12 +89,16 @@ struct MeView: View {
     }
 
     private func pair(raw: String) async {
+        guard !pairing else { return }
         guard let payload = PairingPayload.parse(raw) else {
             pairNote = "配对内容无效：需要 Windows 端生成的配对 JSON。"
             return
         }
+        pairing = true; defer { pairing = false }
         do {
             try await state.api.pair(payload: payload)
+            state.resetConnectionData()
+            manualPairing = ""
             pairNote = "配对成功，正在同步…"
             await state.refresh()
         } catch {
