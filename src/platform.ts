@@ -47,6 +47,44 @@ let activeTab: TabId = "guide";
 let cache: AnyRecord = {};
 let busy = false;
 
+// 表单快照：与工具中心同一问题——run() 进入 busy 后 paint() 会以「加载中…」
+// 替换整个面板，输入框被销毁，动作内再读表单值就会丢失用户输入。因此在
+// 每次重建前把带 id 的输入控件值快照到这里，重建后回填；读取时元素不存
+// 在则回退到快照。
+const formSnap: Record<string, { value?: string; checked?: boolean }> = {};
+
+function snapshotForm(): void {
+  if (!container) return;
+  container
+    .querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      "input[id], select[id], textarea[id]"
+    )
+    .forEach((node) => {
+      if (node instanceof HTMLInputElement && (node.type === "checkbox" || node.type === "radio")) {
+        formSnap[node.id] = { checked: node.checked };
+      } else {
+        formSnap[node.id] = { value: node.value };
+      }
+    });
+}
+
+function restoreForm(): void {
+  if (!container) return;
+  container
+    .querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      "input[id], select[id], textarea[id]"
+    )
+    .forEach((node) => {
+      const snap = formSnap[node.id];
+      if (!snap) return;
+      if (node instanceof HTMLInputElement && (node.type === "checkbox" || node.type === "radio")) {
+        if (typeof snap.checked === "boolean") node.checked = snap.checked;
+      } else if (typeof snap.value === "string") {
+        node.value = snap.value;
+      }
+    });
+}
+
 function ensureContainer(): HTMLDivElement {
   if (container) return container;
   const style = document.createElement("style");
@@ -244,6 +282,8 @@ function renderQuota(): string {
 
 function paint(): void {
   const el = ensureContainer();
+  // 重建前先快照当前表单值，重建后回填，避免未保存输入被销毁。
+  snapshotForm();
   const body = activeTab === "guide" ? renderGuide()
     : activeTab === "groups" ? renderGroups()
     : activeTab === "memory" ? renderMemory()
@@ -256,13 +296,31 @@ function paint(): void {
     ${busy ? '<div class="pc-muted">加载中…</div>' : body}
   </div></div>`;
   bind();
+  restoreForm();
 }
 
 function val(sel: string): string {
-  return (container?.querySelector(sel) as HTMLInputElement | null)?.value.trim() ?? "";
+  const node = container?.querySelector(sel) as HTMLInputElement | null;
+  if (node) return node.value.trim();
+  // 元素已被 busy 重渲染销毁时读快照（run() 进入前已快照）。
+  return (formSnap[sel.replace(/^#/, "")]?.value ?? "").trim();
+}
+
+function fieldValue(sel: string, fallback: string): string {
+  const node = container?.querySelector(sel) as HTMLSelectElement | HTMLInputElement | null;
+  if (node) return node.value;
+  return formSnap[sel.replace(/^#/, "")]?.value ?? fallback;
+}
+
+function fieldChecked(sel: string, fallback: boolean): boolean {
+  const node = container?.querySelector(sel) as HTMLInputElement | null;
+  if (node) return node.checked;
+  return formSnap[sel.replace(/^#/, "")]?.checked ?? fallback;
 }
 
 async function run(fn: () => Promise<void>): Promise<void> {
+  // 进入 busy 重渲染前先锁定表单参数，fn() 执行时从快照读取。
+  snapshotForm();
   busy = true;
   paint();
   try {
@@ -297,8 +355,8 @@ async function handleAction(action: string, node: HTMLElement): Promise<void> {
       return;
     case "set-mode":
       await run(async () => {
-        const mode = (container?.querySelector("#pc-mode") as HTMLSelectElement)?.value ?? "smart";
-        const finalOnly = (container?.querySelector("#pc-final-only") as HTMLInputElement)?.checked ?? false;
+        const mode = fieldValue("#pc-mode", "smart");
+        const finalOnly = fieldChecked("#pc-final-only", false);
         cache.settings = await invoke("scheduler_set_mode", { mode, finalResultsOnly: finalOnly });
       });
       return;
@@ -358,7 +416,7 @@ async function handleAction(action: string, node: HTMLElement): Promise<void> {
       await run(async () => {
         await invoke("memory_upsert", {
           entry: {
-            id: "", projectId, kind: (container?.querySelector("#pc-m-kind") as HTMLSelectElement)?.value ?? "note",
+            id: "", projectId, kind: fieldValue("#pc-m-kind", "note"),
             title: val("#pc-m-title"), body: val("#pc-m-body"), tags: [], author: "user",
             sourceTaskId: null, seq: 0, version: 0, updatedAtMs: 0, deleted: false, sensitive: false, conflicted: false,
           },
@@ -374,7 +432,7 @@ async function handleAction(action: string, node: HTMLElement): Promise<void> {
         cache.tasks = await invoke("scheduler_decompose", {
           projectId, groupId: null, masterTitle: val("#pc-t-master") || "未命名总任务",
           description: "", projectType: "app",
-          includeRelease: (container?.querySelector("#pc-t-release") as HTMLInputElement)?.checked ?? false,
+          includeRelease: fieldChecked("#pc-t-release", false),
           agents: agentProfiles(),
         });
         cache.tasks = await invoke("scheduler_list_tasks", { projectId: null }).catch(() => cache.tasks);
