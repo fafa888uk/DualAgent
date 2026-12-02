@@ -1,4 +1,6 @@
 // Modified for DualAgent. See LICENSE and NOTICE.
+mod bridge_manager;
+mod browser_manager;
 mod codex_bridge;
 mod group_transport;
 mod platform;
@@ -6,6 +8,7 @@ mod protocol_client;
 mod protocol_cue;
 mod protocol_hark;
 mod protocol_muse;
+mod proxy_diag;
 mod providers;
 mod proxy_bridge;
 mod session_manager;
@@ -14,6 +17,15 @@ mod storage;
 mod sync_bundle;
 mod updater;
 
+use bridge_manager::{
+  bridge_local_devices, bridge_local_init, bridge_local_pairing, bridge_local_restart,
+  bridge_local_revoke_device, bridge_local_start, bridge_local_status, bridge_local_stop,
+  detect_local_clis, set_bridge_autostart,
+};
+use browser_manager::{
+  detect_browsers, get_browser_settings, open_external_login, save_browser_settings,
+};
+use proxy_diag::{detect_system_proxy, run_network_diagnostics};
 use codex_bridge::{
   codex_bridge_operation, forget_codex_bridge, pair_codex_bridge,
   register_bridge_group_member, restore_codex_bridge,
@@ -1206,6 +1218,40 @@ pub fn run() {
       Ok(())
     })
     .invoke_handler(tauri::generate_handler![
+      cancel_cue_browser_waiting,
+      cancel_hark_browser_waiting,
+      check_for_updates,
+      clear_cue_direct_chat,
+      copy_account_cookie,
+      delete_external_agent,
+      download_and_install_update,
+      export_protocol_capture,
+      import_cue_token_or_cookies,
+      logout_cue_account,
+      refresh_cue_account_status,
+      reopen_hark_browser_login,
+      save_site_adapter_overrides,
+      send_cue_direct_message,
+      set_protocol_capture_enabled,
+      start_cue_browser_login,
+      start_relay_sync_share,
+      upsert_external_agent,
+      detect_browsers,
+      get_browser_settings,
+      save_browser_settings,
+      open_external_login,
+      detect_system_proxy,
+      run_network_diagnostics,
+      detect_local_clis,
+      bridge_local_status,
+      bridge_local_init,
+      bridge_local_start,
+      bridge_local_stop,
+      bridge_local_restart,
+      bridge_local_pairing,
+      bridge_local_devices,
+      bridge_local_revoke_device,
+      set_bridge_autostart,
       pair_codex_bridge,
       restore_codex_bridge,
       register_bridge_group_member,

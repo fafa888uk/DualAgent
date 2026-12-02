@@ -6049,3 +6049,17 @@ body,
 :root[data-theme="dark"] .qq-head-manage-btn {
   background: #1e293b;
 }
+
+/* v0.1.1: Apple-style translucent glass for the main shells */
+.desktop-shell, .mobile-shell {
+  backdrop-filter: blur(18px) saturate(1.35);
+  -webkit-backdrop-filter: blur(18px) saturate(1.35);
+}
+.service-rail {
+  background: color-mix(in srgb, var(--bg-elev, rgba(24,26,38,1)) 78%, transparent);
+  backdrop-filter: blur(18px) saturate(1.35);
+  -webkit-backdrop-filter: blur(18px) saturate(1.35);
+}
+.account-row, .account-card {
+  border-radius: 14px;
+}

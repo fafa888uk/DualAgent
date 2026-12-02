@@ -28,7 +28,8 @@ type plannedTask struct {
 
 func (item plannedTask) status(state string) record {
 	return record{
-		ID: item.Input.ID, Account: item.Input.Account, Project: item.Input.Project,
+		Owner: item.Input.Owner,
+		ID:    item.Input.ID, Account: item.Input.Account, Project: item.Input.Project,
 		Engine: item.Input.Engine, State: state, Time: item.Time,
 		Priority: item.Input.Priority, DependsOn: item.Input.DependsOn,
 	}

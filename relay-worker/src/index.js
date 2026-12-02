@@ -131,6 +131,21 @@ export default {
     }
 
     if (request.method === "POST" && path === "/v1/drop") {
+      // Drop creation requires the shared relay secret (env RELAY_CREATE_SECRET).
+      // When the secret is not configured the endpoint fails closed with 503
+      // instead of accepting unauthenticated drops.
+      const createSecret = env.RELAY_CREATE_SECRET || "";
+      if (!createSecret) {
+        return jsonResp(503, { error: "relay_create_not_configured" });
+      }
+      const presented = (request.headers.get("x-relay-create-secret") || "").trim();
+      const [presentedHash, expectedHash] = await Promise.all([
+        sha256Hex(presented),
+        sha256Hex(createSecret),
+      ]);
+      if (!presented || !timingSafeEqualHex(presentedHash, expectedHash)) {
+        return jsonResp(401, { error: "unauthorized" });
+      }
       const contentLen = Number(request.headers.get("content-length") || "0");
       if (contentLen > MAX_BODY_BYTES) {
         return jsonResp(413, { error: "payload_too_large" });

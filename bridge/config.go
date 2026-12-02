@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-var version = "0.1.0-dev"
+var version = "0.1.1-dev"
 
 var identifier = regexp.MustCompile("^[a-zA-Z0-9_-]{1,64}$")
 
@@ -210,6 +210,30 @@ type device struct {
 	Label        string    `json:"label"`
 	At           time.Time `json:"at"`
 	CanAuthorize bool      `json:"canAuthorize,omitempty"`
+	// ExpiresAt bounds the device token lifetime. Zero means a legacy record
+	// written before expiry existed; those fall back to At + deviceTokenTTL.
+	ExpiresAt time.Time `json:"expiresAt,omitempty"`
+}
+
+// deviceTokenTTL is the default lifetime of a paired device token (30 days).
+// Tokens are revocable at any time via device-revoke.
+const deviceTokenTTL = 30 * 24 * time.Hour
+
+func (d device) expired(now time.Time) bool {
+	exp := d.ExpiresAt
+	if exp.IsZero() {
+		if d.At.IsZero() {
+			return false // no timestamps recorded; cannot prove expiry
+		}
+		exp = d.At.Add(deviceTokenTTL)
+	}
+	return now.After(exp)
+}
+
+func (d *device) stampExpiry(now time.Time) {
+	if d.ExpiresAt.IsZero() {
+		d.ExpiresAt = now.Add(deviceTokenTTL)
+	}
 }
 
 func readJSON(path string, value any) error {

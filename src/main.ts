@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { mountCodexPanel } from "./codex";
+import { openToolsCenter } from "./tools";
 import "./styles.css";
 import type {
   AccountKey,
@@ -3161,6 +3162,7 @@ function renderMiddleContent(state: ManagerSnapshot, provider: ProviderInfo): st
       ${mobileThemeBtn}
       ${mobileSettingsBtn}
       ${!isMobile ? `<button id="sync-all-btn" class="ghost-icon-btn" type="button" title="刷新已就绪账号额度">${ICON_REFRESH}</button>` : ""}
+      <button id="tools-center-btn" class="ghost-icon-btn" type="button" title="工具中心：浏览器管理 / 网络诊断 / Bridge 服务">工具</button>
       <button id="open-site-btn" class="ghost-icon-btn" type="button" title="在浏览器中打开 ${escapeHtml(provider.shortName)} 官网">${ICON_EXTERNAL}</button>
       <button id="add-account-btn" class="icon-btn primary" type="button">+ 新增</button>
     `
@@ -6929,6 +6931,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   const openOfficial = async () => {
     await callCommand("open_official_site", { providerId: provider.id });
   };
+  document.querySelector("#tools-center-btn")?.addEventListener("click", () => {
+    void openToolsCenter();
+  });
   document.querySelector("#open-site-btn")?.addEventListener("click", openOfficial);
   document.querySelector("#stage-open-site-btn")?.addEventListener("click", openOfficial);
 

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -438,4 +439,102 @@ func TestTaskSurvivesRequestAndResumesOnlyWithinAccount(t *testing.T) {
 		t.Fatalf("failed to request cancellation: %d", w.Code)
 	}
 	waitFor(t, continuation, "cancelled")
+}
+
+func TestDeviceTokenExpiry(t *testing.T) {
+	now := time.Now().UTC()
+	fresh := device{Label: "phone", At: now}
+	if fresh.expired(now) {
+		t.Fatal("fresh device token reported expired")
+	}
+	if !fresh.expired(now.Add(deviceTokenTTL + time.Hour)) {
+		t.Fatal("legacy device token without ExpiresAt did not expire after TTL")
+	}
+	stamped := device{Label: "phone", At: now.Add(-40 * 24 * time.Hour), ExpiresAt: now.Add(time.Hour)}
+	if stamped.expired(now) {
+		t.Fatal("device token with future ExpiresAt reported expired")
+	}
+	stamped.ExpiresAt = now.Add(-time.Minute)
+	if !stamped.expired(now) {
+		t.Fatal("device token with past ExpiresAt was accepted")
+	}
+}
+
+func TestExpiredDeviceRejectedByAuthenticate(t *testing.T) {
+	s := &bridge{cfg: configuration{State: t.TempDir()}}
+	for _, name := range []string{"devices"} {
+		if err := os.MkdirAll(filepath.Join(s.cfg.State, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	token, err := newSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired := device{Label: "phone", At: time.Now().UTC().Add(-deviceTokenTTL - time.Hour)}
+	if err := writePrivate(s.devicePath(digest(token)), expired); err != nil {
+		t.Fatal(err)
+	}
+	handler := s.authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	req := httptest.NewRequest("GET", "/v1/jobs", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	result := httptest.NewRecorder()
+	handler.ServeHTTP(result, req)
+	if result.Code != 401 {
+		t.Fatalf("expired device token was accepted (%d)", result.Code)
+	}
+}
+
+func TestJobDeviceIsolation(t *testing.T) {
+	ownerRaw := strings.Repeat("a", 43)
+	otherRaw := strings.Repeat("b", 43)
+	s := &bridge{jobs: map[string]*job{}}
+	j := &job{record: record{ID: "task1", Owner: digest(ownerRaw), State: "running"}, interrupt: make(chan struct{})}
+	s.jobs["task1"] = j
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/jobs", s.listJobs)
+	mux.HandleFunc("GET /v1/jobs/{id}", s.getJob)
+	mux.HandleFunc("POST /v1/jobs/{id}/cancel", s.cancelJob)
+	do := func(method, path, raw string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+raw)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := do("GET", "/v1/jobs/task1", otherRaw); rec.Code != 404 {
+		t.Fatalf("other device could read a job (%d)", rec.Code)
+	}
+	if rec := do("GET", "/v1/jobs/task1", ownerRaw); rec.Code != 200 {
+		t.Fatalf("owner device could not read its job (%d)", rec.Code)
+	}
+	if rec := do("POST", "/v1/jobs/task1/cancel", otherRaw); rec.Code != 404 {
+		t.Fatalf("other device could cancel a job (%d)", rec.Code)
+	}
+	if rec := do("GET", "/v1/jobs", otherRaw); strings.Contains(rec.Body.String(), "task1") {
+		t.Fatal("other device saw the job in the list")
+	}
+	if rec := do("GET", "/v1/jobs", ownerRaw); !strings.Contains(rec.Body.String(), "task1") {
+		t.Fatal("owner device did not see its job in the list")
+	}
+}
+
+func TestInitLocalGeneratesValidConfig(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "bridge-local")
+	if err := initLocal([]string{"-dir", dir}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(filepath.Join(dir, "bridge.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(cfg.Bind, "127.0.0.1:") {
+		t.Fatalf("init-local did not bind loopback only: %s", cfg.Bind)
+	}
+	if _, err := tls.LoadX509KeyPair(cfg.Cert, cfg.Key); err != nil {
+		t.Fatalf("generated certificate does not load: %v", err)
+	}
+	if err := initLocal([]string{"-dir", dir}); err == nil {
+		t.Fatal("init-local overwrote an existing configuration")
+	}
 }

@@ -12,6 +12,9 @@ import (
 )
 
 type startRequest struct {
+	// Owner is set server-side from the authenticated device token digest;
+	// any client-supplied value is overwritten in startJob.
+	Owner     string   `json:"ownerDevice,omitempty"`
 	ID        string   `json:"id"`
 	Account   string   `json:"account"`
 	Engine    string   `json:"engine"`
@@ -31,6 +34,11 @@ type event struct {
 }
 
 type record struct {
+	// Owner is the digest ID of the device that created the task. Tasks are
+	// only visible to / operable by their owner device. It is never the raw
+	// bearer token. Legacy in-memory tasks have an empty owner and are
+	// visible to any authenticated device until restart.
+	Owner     string    `json:"ownerDevice,omitempty"`
 	ID        string    `json:"id"`
 	Account   string    `json:"account"`
 	Project   string    `json:"project"`
@@ -176,6 +184,9 @@ func (s *bridge) launchJob(in startRequest) (*job, error) {
 		if meta.Account != in.Account || meta.Project != in.Project {
 			return nil, errors.New("task id belongs to another task")
 		}
+		if meta.Owner != "" && in.Owner != "" && meta.Owner != in.Owner {
+			return nil, errors.New("task id belongs to another device")
+		}
 		return existing, nil
 	}
 	if len(s.jobs) >= 5000 {
@@ -212,7 +223,7 @@ func (s *bridge) launchJob(in startRequest) (*job, error) {
 		(s.cfg.ParallelLimit > 0 && len(s.activeProjects) >= s.cfg.ParallelLimit) {
 		return nil, errTaskBusy
 	}
-	meta := record{ID: in.ID, Account: account.ID, Project: project.ID, Thread: thread, Engine: account.Engine,
+	meta := record{Owner: in.Owner, ID: in.ID, Account: account.ID, Project: project.ID, Thread: thread, Engine: account.Engine,
 		Worktree: worktree, Branch: branch, Base: base, State: "running", Time: time.Now().UTC(),
 		Priority: in.Priority, DependsOn: in.DependsOn}
 	if err := s.persist(meta); err != nil {

@@ -47,6 +47,9 @@ func main() {
 }
 
 func command(args []string) error {
+	if len(args) >= 1 && args[0] == "init-local" {
+		return initLocal(args[1:])
+	}
 	if len(args) == 1 && args[0] == "version" {
 		fmt.Println(version)
 		return nil
@@ -135,7 +138,7 @@ func command(args []string) error {
 		id := digest(token)
 		pair := url.URL{Scheme: "dualagent", Host: "bridge", RawQuery: url.Values{"url": {u.String()}}.Encode(), Fragment: token}
 		pairPath := s.pairingPath(id)
-		if err := writePrivate(pairPath, device{Label: *label, At: time.Now().UTC(), CanAuthorize: *canAuthorize}); err != nil {
+		if err := writePrivate(pairPath, device{Label: *label, At: time.Now().UTC(), CanAuthorize: *canAuthorize, ExpiresAt: time.Now().UTC().Add(deviceTokenTTL)}); err != nil {
 			return err
 		}
 		if *qr != "" {
@@ -300,7 +303,7 @@ func (s *bridge) authenticate(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		var item device
 		id, ok := bearerID(r)
-		if !ok || readJSON(s.devicePath(id), &item) != nil {
+		if !ok || readJSON(s.devicePath(id), &item) != nil || item.expired(time.Now().UTC()) {
 			failResponse(w, http.StatusUnauthorized, "device authorization required")
 			return
 		}
@@ -334,6 +337,7 @@ func (s *bridge) exchangePairing(w http.ResponseWriter, r *http.Request) {
 	}
 	deviceID := digest(token)
 	pending.At = time.Now().UTC()
+	pending.ExpiresAt = pending.At.Add(deviceTokenTTL)
 	if err := writePrivate(s.devicePath(deviceID), pending); err != nil {
 		failResponse(w, 500, "could not authorize device")
 		return
@@ -443,15 +447,26 @@ func (s *bridge) account(w http.ResponseWriter, req *http.Request) {
 	respond(w, 200, payload)
 }
 
+func deviceVisible(owner, deviceID string) bool {
+	return owner == "" || owner == deviceID
+}
+
 func (s *bridge) listJobs(w http.ResponseWriter, r *http.Request) {
+	deviceID, _ := bearerID(r)
 	s.mu.Lock()
 	items := make([]record, 0, len(s.jobs))
 	for _, j := range s.jobs {
-		items = append(items, j.snapshot())
+		if snap := j.snapshot(); deviceVisible(snap.Owner, deviceID) {
+			items = append(items, snap)
+		}
 	}
 	s.mu.Unlock()
 	if s.queue != nil {
-		items = append(items, s.queuedRecords()...)
+		for _, item := range s.queuedRecords() {
+			if deviceVisible(item.Owner, deviceID) {
+				items = append(items, item)
+			}
+		}
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Time.After(items[j].Time) })
 	if len(items) > 100 {
@@ -468,6 +483,8 @@ func (s *bridge) startJob(w http.ResponseWriter, r *http.Request) {
 		failResponse(w, 400, "invalid task request")
 		return
 	}
+	deviceID, _ := bearerID(r)
+	in.Owner = deviceID
 	if s.queue != nil {
 		item, err := s.enqueue(in)
 		if err != nil {
@@ -496,12 +513,18 @@ func (s *bridge) getJob(w http.ResponseWriter, r *http.Request) {
 	j := s.findJob(r.PathValue("id"))
 	if j == nil && s.queue != nil {
 		if item, ok := s.queuedRecord(r.PathValue("id")); ok {
+			deviceID, _ := bearerID(r)
+			if !deviceVisible(item.Owner, deviceID) {
+				failResponse(w, 404, "unknown task")
+				return
+			}
 			respond(w, 200, map[string]any{"job": item, "events": []event{}, "cursor": 0})
 			return
 		}
 		j = s.findJob(r.PathValue("id"))
 	}
-	if j == nil {
+	deviceID, _ := bearerID(r)
+	if j == nil || !deviceVisible(j.snapshot().Owner, deviceID) {
 		failResponse(w, 404, "unknown task")
 		return
 	}
@@ -524,6 +547,13 @@ func (s *bridge) getJob(w http.ResponseWriter, r *http.Request) {
 func (s *bridge) cancelJob(w http.ResponseWriter, r *http.Request) {
 	j := s.findJob(r.PathValue("id"))
 	if j == nil && s.queue != nil {
+		if queued, qok := s.queuedRecord(r.PathValue("id")); qok {
+			deviceID, _ := bearerID(r)
+			if !deviceVisible(queued.Owner, deviceID) {
+				failResponse(w, 404, "unknown task")
+				return
+			}
+		}
 		if item, ok, err := s.cancelQueued(r.PathValue("id")); ok {
 			if err != nil {
 				failResponse(w, 500, "could not save queued task cancellation")
@@ -534,7 +564,8 @@ func (s *bridge) cancelJob(w http.ResponseWriter, r *http.Request) {
 		}
 		j = s.findJob(r.PathValue("id"))
 	}
-	if j == nil {
+	deviceID, _ := bearerID(r)
+	if j == nil || !deviceVisible(j.snapshot().Owner, deviceID) {
 		failResponse(w, 404, "unknown task")
 		return
 	}
