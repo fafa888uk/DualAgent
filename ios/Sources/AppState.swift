@@ -98,6 +98,8 @@ final class AppState: ObservableObject {
     func control(jobId: String, action: String) async {
         do {
             _ = try await api.controlTask(id: jobId, action: action)
+            // A pre-action read may have already returned an old task snapshot.
+            generation += 1; pendingRefresh?.cancel(); pendingRefresh = nil; pendingProject = nil
             await refresh()
         } catch {
             lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription

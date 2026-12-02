@@ -3,6 +3,14 @@ export const themes = {system:"跟随系统", light:"纯净浅色", dark:"深色
 export type Appearance = keyof typeof themes;
 export const isAppearance = (s: string | null): s is Appearance => s !== null && Object.prototype.hasOwnProperty.call(themes, s);
 export const validHex = (s: string | null): string => s && /^#[0-9a-f]{6}$/i.test(s) ? s : "#4268b4";
+// Preserve hue while meeting 4.5:1 for custom text on the theme surface.
+export function readableBrand(raw:string, dark:boolean):string {
+  const parse=(h:string)=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+  const lum=(rgb:number[])=>rgb.map(c=>{const v=c/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4}).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
+  let rgb=parse(validHex(raw));const bg=lum(parse(dark?"#21252d":"#f5f7fa"));
+  for(let i=0;i<32;i++){const l=lum(rgb);if((Math.max(bg,l)+.05)/(Math.min(bg,l)+.05)>=4.5)break;rgb=rgb.map(c=>Math.round(c*.88+(dark?255:0)*.12));}
+  return "#"+rgb.map(c=>c.toString(16).padStart(2,"0")).join("");
+}
 const paths = {
  home:'M3 10 12 3l9 7v10h-6v-6H9v6H3z', messages:'M4 4h16v12H9l-5 4zM8 8h8m-8 4h5',
  accounts:'M3 4h18v16H3zM7 9h4m-4 5h4m4-5h2m-2 4h2',team:'M3 19v-2c0-5 12-5 12 0v2m1-14c4 0 4 6 0 6m1 3c3 0 4 2 4 5M12 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0',

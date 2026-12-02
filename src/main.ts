@@ -1,13 +1,16 @@
 // Modified for DualAgent. See LICENSE and NOTICE.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { mountCodexPanel } from "./codex";
-import { openToolsCenter } from "./tools";
-import { openPlatformCenter } from "./platform";
+// Load heavy workspaces only when opened. Keep overlay geometry available on first paint.
+import "./codex.css";
+function workspaceLoadError(error:unknown){if(snapshot){snapshot={...snapshot,notice:"打开工作区失败："+String(error)+"。可再次点击重试。"};rerenderPreservingScroll();}}
+async function openToolsCenter(tab?:Parameters<typeof import("./tools").openToolsCenter>[0]){try{await (await import("./tools")).openToolsCenter(tab);}catch(error){workspaceLoadError(error);}}
+async function openPlatformCenter(tab?:Parameters<typeof import("./platform").openPlatformCenter>[0]){try{await (await import("./platform")).openPlatformCenter(tab);}catch(error){workspaceLoadError(error);}}
 import "./styles.css";
 import "./ui/workspace.css";
-import { themes, isAppearance, validHex, rail, home, appearancePicker } from "./ui/design";
+import { themes, isAppearance, validHex, readableBrand, rail, home, appearancePicker } from "./ui/design";
 import { HistoryWindow } from "./ui/history";
+import type { Inspector, View as InspectorView } from "./ui/inspector";
 import type {
   AccountKey,
   AccountRecord,
@@ -130,6 +133,7 @@ type ModalMode =
   | { kind: "none" }
   | { kind: "home" }
   | { kind: "appearance" }
+  | { kind: "inspector"; view: InspectorView }
   | { kind: "codex"; panel?: "develop" | "projects" | "tasks" }
   | ({ kind: "add"; providerId: ProviderId } & AccountDraft)
   | ({ kind: "rename"; account: AccountRecord } & AccountDraft)
@@ -371,6 +375,8 @@ function readAppearance(key: string): string | null { try { return localStorage.
 function loadSavedThemeMode(): ThemeMode { const raw = readAppearance(THEME_STORAGE_KEY); return isAppearance(raw) ? raw : "system"; }
 let brandHex = validHex(readAppearance("da.brand"));
 const historyWindow = new HistoryWindow();
+let detailKey = "";
+let inspector: { view:InspectorView; instance:Inspector } | undefined;
 let accountFilter = {provider:"", query:""};
 document.documentElement.dataset.rail = readAppearance("da.rail") ?? "auto";
 function effectiveTheme(): "light" | "dark" {
@@ -383,6 +389,7 @@ function applyTheme(): void {
   root.dataset.appearance = themeMode;
   root.toggleAttribute("data-oled",themeMode === "oled");
   root.style.setProperty("--ws-brand-color",brandHex);
+  root.style.setProperty("--ws-brand-ink", readableBrand(brandHex,effectiveTheme()==="dark"));
 }
 function themeLabel(mode: ThemeMode): string { return themes[mode]; }
 
@@ -449,6 +456,7 @@ const groupTargets: Record<string, AccountKey[]> = {};
 const groupAutoChannels: Record<string, string[]> = {};
 let newTopicConfirmGroupId: string | null = null;
 type ChatScrollState = {
+  anchor?: {id:string; offset:number};
   scrollTop: number;
   atBottom: boolean;
 };
@@ -1109,7 +1117,10 @@ function saveChatMessageScrollPositions(): void {
     const key = msgEl.dataset.chatScrollKey;
     if (!key || msgEl.clientHeight <= 0) return;
     const atBottom = msgEl.scrollHeight - msgEl.scrollTop - msgEl.clientHeight <= 64;
+    const top=msgEl.getBoundingClientRect().top;
+    const first=atBottom?undefined:Array.from(msgEl.querySelectorAll<HTMLElement>("[data-ws-msg]")).find(n=>n.getBoundingClientRect().bottom>top);
     chatScrollStates[key] = {
+      anchor:first?{id:first.dataset.wsMsg!,offset:first.getBoundingClientRect().top-top}:undefined,
       scrollTop: msgEl.scrollTop,
       atBottom,
     };
@@ -1134,7 +1145,8 @@ function restoreChatMessageScrollPositions(): void {
         };
       }
     } else {
-      msgEl.scrollTop = saved.scrollTop;
+      const el=saved.anchor?msgEl.querySelector<HTMLElement>('[data-ws-msg="'+CSS.escape(saved.anchor.id)+'"]'):null;
+      msgEl.scrollTop = el && saved.anchor ? msgEl.scrollTop+el.getBoundingClientRect().top-msgEl.getBoundingClientRect().top-saved.anchor.offset : saved.scrollTop;
     }
   });
 }
@@ -1198,7 +1210,13 @@ function restoreScrollPosition(): void {
   }
 }
 
+let composing: Element|null=null, queuedPaint=false;
+document.addEventListener("compositionstart",e=>{const t=e.target; if(t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement)composing=t;},true);
+function finishComposition(){composing=null;if(queuedPaint){queuedPaint=false;requestAnimationFrame(()=>{if(snapshot)rerenderPreservingScroll()});}}
+document.addEventListener("compositionend",finishComposition,true);
+document.addEventListener("focusout",e=>{if(e.target===composing)finishComposition()},true);
 function rerenderPreservingScroll(): void {
+  if(composing?.isConnected && composing===document.activeElement){queuedPaint=true;return;}
   saveScrollPosition();
   render();
   restoreScrollPosition();
@@ -1530,6 +1548,9 @@ function formatGroupPickerHint(
 function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   const platform = state.platform;
   if (modal.kind === "none") return "";
+  if (modal.kind === "inspector") {
+    return '<div class="da-codex-overlay"><section class="ws-dialog" role="dialog" aria-modal="true" aria-label="工作区详情"><button id="da-close-codex" class="mini-btn" type="button">返回工作区</button><div id="ws-inspector-host" aria-live="polite">正在载入…</div></section></div>';
+  }
   if (modal.kind === "home" || modal.kind === "appearance") {
     return '<div class="da-codex-overlay"><section role="dialog" aria-modal="true" aria-label="'+(modal.kind==="home"?"开发工作台":"外观")+'" class="ws-dialog"><button id="da-close-codex" class="mini-btn" type="button">返回工作区</button>'+(modal.kind==="home"?home(state):appearancePicker(themeMode,brandHex))+'</section></div>';
   }
@@ -2639,6 +2660,11 @@ function renderAccountRowHtml(
           <button class="action-icon-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="从本机移除" type="button">${ICON_TRASH}</button>
         </div>
       </div>
+      ${!isMobile ? '<details class="ws-account-info" data-key="'+escapeHtml(acc.providerId+":"+acc.uuid)+'" '+(detailKey===acc.providerId+":"+acc.uuid?'open':'')+'><summary>账号详情</summary><dl>'+[
+        ['服务',state.providers.find(p=>p.id===acc.providerId)?.name??acc.providerId],['登录状态',isLoggedOut?'未登录':acc.authState==='authenticated'?'已登录':'未知'],
+        ['在线状态','未知'],['模型','未知'],['当前任务','未知'],['剩余额度',acc.quotaText??'未知'],['额度重置','未知'],
+        ['代理连通性',health?.configured?(health.ok?'最近检测通过':'最近检测失败'):'未检测'],['授权有效期','未知'],['Cookie 有效期',cookieInfo?.shortText??'未知']
+      ].map(([k,v])=>'<dt>'+escapeHtml(k)+'</dt><dd>'+escapeHtml(v)+'</dd>').join('')+'</dl></details>' : ''}
       ${!isLoggedOut && !hasPageError && acc.quotaDetail ? renderQuotaDetailPanel(acc.quotaDetail, alertStatus, extraDepleted) : ""}
       ${hasDetail && cookieInfo ? `<div class="cookie-expiry-line ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.shortText)}</span></div>` : ""}
     </div>
@@ -3420,7 +3446,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                     : "";
                 return `
                   ${timeDividerHtml}
-                  <div class="group-msg user">
+                  <div class="group-msg user" data-ws-msg="${escapeHtml(msg.id)}">
                     <div class="group-msg-user-col">
                       <div class="group-bubble user">
                         ${userMediaHtml}
@@ -3511,7 +3537,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                 .join("");
               return `
                 ${timeDividerHtml}
-                <div class="group-msg assistant">
+                <div class="group-msg assistant" data-ws-msg="${escapeHtml(msg.id)}">
                   <div class="group-msg-avatar">${cfg.avatarHtml}</div>
                   <div class="group-msg-main">
                     ${metaParts ? `<div class="group-msg-meta">${metaParts}</div>` : ""}
@@ -4649,7 +4675,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                   : "";
               return `
                 ${timeDividerHtml}
-                <div class="group-msg user">
+                <div class="group-msg user" data-ws-msg="${escapeHtml(msg.id)}">
                   <div class="group-msg-user-col">
                     <div class="group-bubble user">
                       ${targetSummary}
@@ -4767,7 +4793,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
 
             return `
               ${timeDividerHtml}
-              <div class="group-msg assistant">
+              <div class="group-msg assistant" data-ws-msg="${escapeHtml(msg.id)}">
                 <button class="group-msg-avatar-btn" type="button" title="${meta?.isExternal ? `点击编辑「${escapeHtml(senderDisplayName)}」配置` : `点击切换到「${escapeHtml(senderDisplayName)}」原生会话页`}" ${jumpAttrs}>
                   ${renderMemberAvatarNode(state, meta?.acc, senderDisplayName, "", meta?.ext?.kind)}
                 </button>
@@ -5051,7 +5077,7 @@ function render(): void {
   } else {
     root.innerHTML = `
       <div class="desktop-shell">
-        ${rail(modal.kind === "home" ? "home" : modal.kind === "settings" ? "settings" : modal.kind === "codex" ? (modal.panel ?? "codex") : isGroupsView ? "messages" : "accounts", anyGroupNeedsAuth)}
+        ${rail(modal.kind === "inspector" ? modal.view : modal.kind === "home" ? "home" : modal.kind === "settings" ? "settings" : modal.kind === "codex" ? (modal.panel ?? "codex") : isGroupsView ? "messages" : "accounts", anyGroupNeedsAuth)}
         <section class="middle-column">
           ${snapshot.providers.length > 1 && !isGroupsView ? '<label class="ws-provider">服务 <select id="ws-provider">'+snapshot.providers.map(p=>'<option value="'+escapeHtml(p.id)+'" '+(p.id===provider.id?'selected':'')+'>'+escapeHtml(p.name)+'</option>').join('')+'</select></label>':""}
           ${isGroupsView ? renderGroupMiddleContent(snapshot, provider) : renderMiddleContent(snapshot, provider)}
@@ -5062,10 +5088,28 @@ function render(): void {
   }
 
   bindEvents(snapshot, provider);
+  if(modal.kind==="inspector"){
+    const view=modal.view, target=document.getElementById("ws-inspector-host");
+    void import("./ui/inspector").then(({Inspector})=>{
+      if(!target?.isConnected || modal.kind!=="inspector" || modal.view!==view)return;
+      if(inspector?.view!==view){
+        inspector?.instance.dispose();
+        const instance=new Inspector(view,async mode=>{
+          if(mode==="codex"){await setModal({kind:"codex",panel:"projects"});return;}
+          await setModal({kind:"none"});
+          await openPlatformCenter(mode==="tasks"?"tasks":mode==="builds"?"quota":"groups");
+        });
+        inspector={view,instance};void instance.load();
+      }
+      target.replaceChildren(inspector.instance.root);
+    }).catch(error=>{if(target?.isConnected)target.textContent="载入失败："+String(error)+"。请关闭后重试。"});
+  }else if(inspector){inspector.instance.dispose();inspector=undefined;}
   const codexPanel = root.querySelector<HTMLElement>("[data-codex-panel]");
   if (codexPanel) {
     const panelMode = codexPanel.dataset.codexPanel;
     const mode = panelMode === "quota" || panelMode === "projects" || panelMode === "tasks" ? panelMode : "develop";
+    void import("./codex").then(({mountCodexPanel})=>{
+    if(!codexPanel.isConnected)return;
     mountCodexPanel(codexPanel, isMobile, mode, (updated) => {
       snapshot = updated;
       rerenderPreservingScroll();
@@ -5079,6 +5123,7 @@ function render(): void {
       openCodexAccountForm = false;
       codexPanel.querySelector<HTMLButtonElement>("[data-codex-new-account]")?.click();
     }
+    }).catch(error=>{if(codexPanel.isConnected)codexPanel.textContent="开发中心载入失败："+String(error)+"。请重新打开重试。"});
   }
   if (accountInputSelection) {
     const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
@@ -5114,6 +5159,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   };
   if(themeChoice)themeChoice.onchange=saveAppearance;
   if(brand)brand.onchange=()=>{if(themeChoice)themeChoice.value="custom";saveAppearance();};
+  document.querySelectorAll<HTMLDetailsElement>(".ws-account-info").forEach(d=>{
+    d.onclick=e=>e.stopPropagation();
+    d.ontoggle=()=>{if(!d.isConnected)return; const key=d.dataset.key??""; if(d.open)detailKey=key;else if(detailKey===key)detailKey="";};
+  });
   const search=document.querySelector<HTMLInputElement>("#ws-account-query");
   if(search){
     const rows=Array.from(document.querySelectorAll<HTMLElement>(".account-list .account-row"),row=>({row,name:row.querySelector(".account-alias")?.textContent?.toLocaleLowerCase()??""}));
@@ -5132,10 +5181,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     button.onclick=async()=>{
       if(id==="rail"){const root=document.documentElement; const expanded=getComputedStyle(root).getPropertyValue("--ws-expanded").trim()==="1"; root.dataset.rail=expanded?"compact":"wide";try{localStorage.setItem("da.rail",root.dataset.rail);}catch{} return;}
       if(id==="home" || id==="palette"){await setModal({kind:id==="home"?"home":"appearance"});return;}
-      if(id==="codex" || id==="projects"){await setModal({kind:"codex",panel:id==="projects"?"projects":"develop"});return;}
+      if(id==="codex"){await setModal({kind:"codex"});return;}
+      if(id==="projects" || id==="team" || id==="tasks" || id==="builds"){await setModal({kind:"inspector",view:id});return;}
       if(modal.kind!=="none")await setModal({kind:"none"});
       if(id==="accounts"){if(viewMode==="groups"){viewMode="provider";await callCommand("select_provider",{providerId:provider.id});} return;}
-      if(id==="team" || id==="tasks" || id==="builds")await openPlatformCenter(id==="team"?"groups":id==="tasks"?"tasks":"quota");
       if(id==="bridge")await openToolsCenter("bridge");
     };
   });
@@ -8744,6 +8793,15 @@ async function bootstrap(): Promise<void> {
   await listen<ManagerSnapshot>("manager-state-changed", (event) => {
     const prevSnapshot = snapshot;
     const nextSnapshot = event.payload;
+    if(composing?.isConnected && composing===document.activeElement && prevSnapshot &&
+       prevSnapshot.activeGroupId===nextSnapshot.activeGroupId && prevSnapshot.modalActive===nextSnapshot.modalActive &&
+       prevSnapshot.selectedProviderId===nextSnapshot.selectedProviderId && !nextSnapshot.switchingAccount &&
+       prevSnapshot.activeAccount?.uuid===nextSnapshot.activeAccount?.uuid &&
+       prevSnapshot.activeAccount?.providerId===nextSnapshot.activeAccount?.providerId &&
+       !nextSnapshot.conflicts.length && prevSnapshot.accounts.length===nextSnapshot.accounts.length &&
+       prevSnapshot.accounts.every((a,i)=>a.uuid===nextSnapshot.accounts[i]?.uuid && a.authState===nextSnapshot.accounts[i]?.authState)){
+      snapshot=nextSnapshot;queuedPaint=true;return;
+    }
     if (
       modal.kind === "group" &&
       !modal.saving &&

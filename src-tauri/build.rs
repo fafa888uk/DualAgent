@@ -70,6 +70,7 @@ const APP_COMMANDS: &[&str] = &[
   "quota_list_usage",
   "group_init_workspace",
   "group_list_workspaces",
+  "workspace_github_read",
   "group_recommend_roles",
   "agent_infer_capabilities",
   "pair_codex_bridge",

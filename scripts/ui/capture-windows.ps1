@@ -23,7 +23,9 @@ $folder = Join-Path $env:RUNNER_TEMP "ui-run-$Label"
 Expand-Archive -LiteralPath $Archive -DestinationPath $folder
 $exe = Get-Item -LiteralPath (Join-Path $folder 'multi-agent-account-manager.exe')
 $watch=[Diagnostics.Stopwatch]::StartNew()
-$p=Start-Process -FilePath $exe.FullName -WorkingDirectory $folder -PassThru
+$listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+$listener.Start(); $port=$listener.LocalEndpoint.Port; $listener.Stop()
+$p=Start-Process -FilePath $exe.FullName -WorkingDirectory $folder -PassThru -Environment @{ WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port"; WEBVIEW2_USER_DATA_FOLDER=(Join-Path $folder 'empty-webview-profile') }
 try {
     do { Start-Sleep -Milliseconds 80; $p.Refresh(); if ($p.HasExited) {throw "Application exited: $($p.ExitCode)"} }
     until ($p.MainWindowHandle -ne 0 -or $watch.Elapsed.TotalSeconds -gt 75)
@@ -36,7 +38,9 @@ try {
       [void][WorkspaceWin]::MoveWindow($h,4,4,$width,$height,$true)
       [void][WorkspaceWin]::SetForegroundWindow($h)
       Start-Sleep -Seconds 3
-      if([WorkspaceWin]::GetForegroundWindow() -ne $h){throw 'Capture skipped: application is not the foreground window'}
+      node scripts/ui/webview-evidence.mjs $port (Join-Path $out "$Label-WebView2-$width-$height") $Label
+      if($LASTEXITCODE){throw 'Could not capture packaged WebView2 content'}
+      if([WorkspaceWin]::GetForegroundWindow() -ne $h){continue}
       $rect=New-Object WorkspaceWin+R
       if(![WorkspaceWin]::GetWindowRect($h,[ref]$rect)){throw 'No window bounds'}
       $capture=[Drawing.Rectangle]::Intersect($screen,[Drawing.Rectangle]::FromLTRB($rect.Left,$rect.Top,$rect.Right,$rect.Bottom))
@@ -46,7 +50,7 @@ try {
         $g.CopyFromScreen($capture.Location,[Drawing.Point]::Empty,$capture.Size)
         $colors=[Collections.Generic.HashSet[int]]::new()
         for($x=25;$x -lt $bitmap.Width-10;$x+=11){for($y=55;$y -lt $bitmap.Height-10;$y+=11){[void]$colors.Add($bitmap.GetPixel($x,$y).ToArgb())}}
-        if($colors.Count -lt 8){throw 'Capture indistinguishable from a blank desktop'}
+        if($colors.Count -lt 8){Write-Output 'Window frame unavailable; retained verified WebView2 capture.'; continue}
         $bitmap.Save((Join-Path $out "$Label-$width-$height.png"),[Drawing.Imaging.ImageFormat]::Png)
       } finally {$g.Dispose();$bitmap.Dispose()}
     }

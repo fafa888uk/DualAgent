@@ -28,7 +28,20 @@ enum WorkspaceTheme: String, CaseIterable, Identifiable {
         case .aurora: return Color(workspaceHex: "82dbb6")
         case .glacier: return Color(workspaceHex: "236481")
         case .graphite: return Color(workspaceHex: "c2bfdb")
-        case .custom: return Color(workspaceHex: hex)
+        case .custom:
+            let n = UInt32(hex, radix:16) ?? 0x4268b4
+            var c = [Double(n >> 16 & 255), Double(n >> 8 & 255), Double(n & 255)]
+            func luminance(_ a: [Double]) -> Double {
+                let v = a.map { c -> Double in let x = c/255; return x <= 0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4) }
+                return v[0]*0.2126 + v[1]*0.7152 + v[2]*0.0722
+            }
+            let bg = luminance(dark ? [33,37,45] : [245,247,250])
+            for _ in 0..<32 {
+                let l = luminance(c)
+                if (max(bg,l)+0.05)/(min(bg,l)+0.05) >= 4.5 { break }
+                c = c.map { ($0*0.88+(dark ? 255.0 : 0.0)*0.12).rounded() }
+            }
+            return Color(red:c[0]/255,green:c[1]/255,blue:c[2]/255)
         default: return Color(workspaceHex: dark ? "a6bfff" : "4268b4")
         }
     }
