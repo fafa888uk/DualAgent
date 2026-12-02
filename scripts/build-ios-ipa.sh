@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Modified for DualAgent. See LICENSE and NOTICE.
 set -euo pipefail
 
 unset HOMEBREW_ASK
@@ -65,23 +66,22 @@ if "- sdk: AVFoundation.framework" not in text:
     if anchor in text:
         text = text.replace(anchor, anchor + "      - sdk: AVFoundation.framework\n", 1)
 
-text = text.replace("      PRODUCT_NAME: 叠号\n", "      PRODUCT_NAME: AccountManager\n")
 if "        CFBundleDisplayName:" not in text:
     text = text.replace(
         "        LSRequiresIPhoneOS: true\n",
-        "        CFBundleDisplayName: 叠号\n        LSRequiresIPhoneOS: true\n",
+        "        CFBundleDisplayName: DualAgent\n        LSRequiresIPhoneOS: true\n",
         1,
     )
 if "        NSLocalNetworkUsageDescription:" not in text:
     text = text.replace(
         "        LSRequiresIPhoneOS: true\n",
-        "        LSRequiresIPhoneOS: true\n        NSLocalNetworkUsageDescription: 用于局域网多端加密同步账号与登录态\n",
+        "        LSRequiresIPhoneOS: true\n        NSLocalNetworkUsageDescription: 用于连接本地开发设备和加密同步\n",
         1,
     )
 if "        NSCameraUsageDescription:" not in text:
     text = text.replace(
-        "        NSLocalNetworkUsageDescription: 用于局域网多端加密同步账号与登录态\n",
-        "        NSLocalNetworkUsageDescription: 用于局域网多端加密同步账号与登录态\n        NSCameraUsageDescription: 用于扫描局域网同步二维码，快速导入账号与登录态\n",
+        "        NSLocalNetworkUsageDescription: 用于连接本地开发设备和加密同步\n",
+        "        NSLocalNetworkUsageDescription: 用于连接本地开发设备和加密同步\n        NSCameraUsageDescription: 用于扫描开发设备和加密同步二维码\n",
         1,
     )
 if "        NSAppTransportSecurity:" not in text:
@@ -139,7 +139,7 @@ BUILD_DIR="$OUT_DIR/Build"
 SYM_DIR="$OUT_DIR/Sym"
 OBJ_DIR="$OUT_DIR/Obj"
 PAYLOAD_DIR="$OUT_DIR/Payload"
-IPA_PATH="$OUT_DIR/account-manager-ios-unsigned.ipa"
+IPA_PATH="$OUT_DIR/dualagent-ios-unsigned.ipa"
 
 rm -rf "$BUILD_DIR" "$PAYLOAD_DIR" "$IPA_PATH"
 mkdir -p "$BUILD_DIR" "$SYM_DIR" "$OBJ_DIR"
@@ -182,7 +182,7 @@ rm -rf "$PAYLOAD_DIR/$APP_BASENAME/_CodeSignature"
 
 (
   cd "$OUT_DIR"
-  zip -qry "account-manager-ios-unsigned.ipa" "Payload"
+  zip -qry "dualagent-ios-unsigned.ipa" "Payload"
 )
 rm -rf "$PAYLOAD_DIR"
 

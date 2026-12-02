@@ -1,3 +1,4 @@
+// Modified for DualAgent. See LICENSE and NOTICE.
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -26,6 +27,18 @@ impl ProviderId {
     Self("cli".to_string())
   }
 
+  pub fn codex() -> Self {
+    Self("codex".to_string())
+  }
+
+  pub fn is_codex(&self) -> bool {
+    self.0 == "codex"
+  }
+
+  pub fn muse_code() -> Self {
+    Self("muse_code".to_string())
+  }
+
   pub fn as_str(&self) -> &str {
     &self.0
   }
@@ -52,7 +65,7 @@ impl ProviderId {
 
   #[cfg_attr(not(desktop), allow(dead_code))]
   pub fn is_external(&self) -> bool {
-    self.is_api() || self.is_cli()
+    self.is_api() || self.is_cli() || self.is_codex() || self.0 == "muse_code"
   }
 
   pub fn is_builtin(&self) -> bool {
@@ -61,7 +74,7 @@ impl ProviderId {
 
   pub fn parse(value: &str) -> Option<Self> {
     let clean = value.trim().to_ascii_lowercase();
-    if clean == "muse" || clean == "hark" || clean == "cue" || clean == "api" || clean == "cli" {
+    if matches!(clean.as_str(), "muse" | "hark" | "cue" | "api" | "cli" | "codex" | "muse_code") {
       Some(Self(clean))
     } else {
       None
@@ -195,6 +208,7 @@ pub fn resolve_provider(id: &ProviderId) -> Option<ProviderSpec> {
 pub fn all_provider_infos() -> Vec<ProviderInfo> {
   builtin_provider_specs()
     .into_iter()
+    .filter(|p| p.info.id.is_muse())
     .map(|p| p.info)
     .collect()
 }

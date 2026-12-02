@@ -1,3 +1,4 @@
+// Modified for DualAgent. See LICENSE and NOTICE.
 use crate::group_transport;
 use crate::group_transport::ResolvedMemberTransport;
 use crate::platform::{self, current_platform_name, ProxyTestResult};
@@ -32,7 +33,7 @@ use tokio::sync::Mutex;
 use url::Url;
 use uuid::Uuid;
 
-pub const APP_TITLE: &str = "叠号";
+pub const APP_TITLE: &str = "DualAgent";
 const MAX_GROUP_MEMBERS: usize = 30;
 const REVIEW_INLINE_CHAR_LIMIT: usize = 1200;
 const REVIEW_FALLBACK_CHAR_LIMIT: usize = 4500;
@@ -8694,6 +8695,9 @@ impl SessionManager {
           _ = &mut cancel_rx => None,
           res = async {
             match ext.kind {
+              ExternalAgentKind::CodexBridge | ExternalAgentKind::MuseBridge => {
+                Err("请从项目面板或项目群使用开发成员".to_string())
+              }
               ExternalAgentKind::OpenaiApi => {
                 crate::group_transport::execute_openai_api_turn(
                   &ext,
@@ -10184,11 +10188,11 @@ impl SessionManager {
 
   async fn build_sync_bundle_payload(
     &self,
-    app: &AppHandle,
-    include_proxy: bool,
+    _app: &AppHandle,
+    _include_proxy: bool,
     account_keys: Option<&[String]>,
   ) -> Result<(crate::sync_bundle::SyncBundlePayload, usize), String> {
-    let (accounts, group_chats, external_agents, cue_direct_chats) = {
+    let (accounts, group_chats, cue_direct_chats) = {
       let locked = self.inner.lock().await;
       if !locked.conflicts.is_empty() {
         return Err("存在 UUID 归属冲突，请先处理冲突后再导出".to_string());
@@ -10197,6 +10201,7 @@ impl SessionManager {
         .store
         .accounts
         .iter()
+        .filter(|a| a.provider_id.is_muse())
         .filter(|a| {
           !locked
             .store
@@ -10228,10 +10233,8 @@ impl SessionManager {
           }
         })
         .map(|mut cloned| {
-          if !include_proxy {
-            cloned.proxy_url = None;
-            cloned.proxy_pool_id = None;
-          }
+          cloned.proxy_url = None;
+          cloned.proxy_pool_id = None;
           cloned
         })
         .collect::<Vec<_>>();
@@ -10287,127 +10290,36 @@ impl SessionManager {
       (
         accounts,
         group_chats,
-        locked.store.external_agents.clone(),
         cue_direct_chats,
       )
     };
-
-    let mut account_cookies: std::collections::BTreeMap<String, Vec<platform::ImportedCookieSpec>> =
-      std::collections::BTreeMap::new();
-    let mut cookie_account_count = 0usize;
-
-    for acc in &accounts {
-      let Some(spec) = resolve_provider(&acc.provider_id) else {
-        continue;
-      };
-      if !spec.info.enabled {
-        continue;
-      }
-      let key_str = format!("{}:{}", acc.provider_id.as_str(), acc.uuid);
-      let mut cookie_specs: Vec<platform::ImportedCookieSpec> = Vec::new();
-
-      #[cfg(target_os = "macos")]
-      {
-        let _ = app;
-        if let Ok(parsed_uuid) = Uuid::parse_str(&acc.uuid) {
-          if let Ok(list) = platform::read_macos_cookie_specs_for_hosts(
-            app,
-            parsed_uuid,
-            spec.allowed_hosts.clone(),
-          )
-          .await
-          {
-            cookie_specs = list;
-          }
-        }
-      }
-
-      #[cfg(windows)]
-      {
-        let key = AccountKey {
-          provider_id: acc.provider_id.clone(),
-          uuid: acc.uuid.clone(),
-        };
-        let urls = Self::collect_provider_cookie_urls(&spec);
-        let locked = self.inner.lock().await;
-        if let Ok(list) = self
-          .read_windows_cookie_specs_for_hosts(
-            app,
-            &locked,
-            &key,
-            spec.allowed_hosts.clone(),
-            urls,
-          )
-          .await
-        {
-          cookie_specs = list;
-        }
-      }
-
-      #[cfg(mobile)]
-      {
-        let urls = Self::collect_provider_cookie_urls(&spec)
-          .into_iter()
-          .map(|u| u.to_string())
-          .collect::<Vec<_>>();
-        if let Ok(list) = platform::mobile::export_profile_cookies(
-          app,
-          &acc.uuid,
-          spec.allowed_hosts.clone(),
-          urls,
-        )
-        .await
-        {
-          cookie_specs = list
-            .into_iter()
-            .map(|c| platform::ImportedCookieSpec {
-              name: c.name,
-              value: c.value,
-              domain: c.domain,
-              path: c.path,
-              secure: c.secure,
-              http_only: c.http_only,
-              same_site: c.same_site,
-              max_age_secs: c.max_age_secs,
-            })
-            .collect();
-        }
-      }
-
-      #[cfg(not(any(target_os = "macos", windows, mobile)))]
-      {
-        let _ = (app, &spec);
-      }
-
-      if !cookie_specs.is_empty() {
-        cookie_account_count += 1;
-        account_cookies.insert(key_str, cookie_specs);
-      }
-    }
 
     let payload = crate::sync_bundle::SyncBundlePayload {
       schema_version: 1,
       exported_at_ms: now_ms(),
       source_platform: platform::current_platform_name().to_string(),
       accounts,
-      account_cookies,
+      account_cookies: Default::default(),
       group_chats,
-      external_agents,
+      external_agents: Vec::new(),
       cue_direct_chats,
     };
-    Ok((payload, cookie_account_count))
+    Ok((payload, 0))
   }
 
   async fn apply_sync_bundle(
     self: &Arc<Self>,
     app: &AppHandle,
-    payload: crate::sync_bundle::SyncBundlePayload,
-    include_proxy: bool,
+    mut payload: crate::sync_bundle::SyncBundlePayload,
+    _include_proxy: bool,
   ) -> Result<ImportSyncBundleResponse, String> {
+    // Imported bundles also omit credentials, including legacy bundle fields.
+    payload.account_cookies.clear();
+    let include_proxy = false;
     let mut added_accounts = 0usize;
     let mut updated_accounts = 0usize;
     let mut merged_groups = 0usize;
-    let mut merged_external_agents = 0usize;
+    let merged_external_agents = 0usize;
     let mut pending_cookie_writes: Vec<(
       AccountKey,
       ProviderSpec,
@@ -10426,7 +10338,7 @@ impl SessionManager {
         let Some(norm_uuid) = normalize_uuid(&incoming.uuid) else {
           continue;
         };
-        if resolve_provider(&incoming.provider_id).is_none() {
+        if !incoming.provider_id.is_muse() {
           continue;
         }
         incoming.uuid = norm_uuid.clone();
@@ -10497,16 +10409,6 @@ impl SessionManager {
           }
           locked.store.accounts.push(rec);
           added_accounts += 1;
-        }
-      }
-
-      for ext in payload.external_agents {
-        if ext.id.trim().is_empty() || ext.name.trim().is_empty() {
-          continue;
-        }
-        if !locked.store.external_agents.iter().any(|e| e.id == ext.id) {
-          locked.store.external_agents.push(ext);
-          merged_external_agents += 1;
         }
       }
 
@@ -11005,7 +10907,7 @@ impl SessionManager {
     app: &AppHandle,
     url: &str,
     username: &str,
-    password: &str,
+    _password: &str,
     filename: Option<&str>,
   ) -> Result<(), String> {
     let clean_file = filename
@@ -11019,7 +10921,7 @@ impl SessionManager {
       locked.store.settings.webdav = crate::storage::WebDavConfig {
         url: url.trim().to_string(),
         username: username.trim().to_string(),
-        password: password.to_string(),
+        password: String::new(),
         filename: clean_file,
       };
       if let Err(err) = save_store_atomic(&locked.store_path, &locked.store) {
@@ -14921,6 +14823,10 @@ impl SessionManager {
       "API"
     } else if provider_id.is_cli() {
       "CLI"
+    } else if provider_id.is_codex() {
+      "Codex"
+    } else if provider_id == &ProviderId::muse_code() {
+      "Muse Code"
     } else {
       "AI"
     }
@@ -15513,6 +15419,40 @@ impl SessionManager {
       return Err(err);
     }
 
+    Ok(Self::snapshot_from_locked(&locked))
+  }
+
+  pub async fn register_bridge_member(
+    &self,
+    name: String,
+    bridge: crate::storage::BridgeGroupMember,
+  ) -> Result<ManagerSnapshot, String> {
+    let mut locked = self.inner.lock().await;
+    if locked.store.external_agents.iter().any(|agent| agent.bridge.as_ref() == Some(&bridge)) {
+      return Ok(Self::snapshot_from_locked(&locked));
+    }
+    let record = ExternalAgentRecord {
+      id: Uuid::new_v4().hyphenated().to_string(),
+      kind: if bridge.engine == "muse" {
+        ExternalAgentKind::MuseBridge
+      } else {
+        ExternalAgentKind::CodexBridge
+      },
+      name: name.chars().take(40).collect(),
+      base_url: String::new(),
+      api_key: String::new(),
+      model: String::new(),
+      command: String::new(),
+      args: Vec::new(),
+      workdir: None,
+      bridge: Some(bridge),
+      created_at_ms: now_ms(),
+    };
+    locked.store.external_agents.push(record);
+    if let Err(error) = save_store_atomic(&locked.store_path, &locked.store) {
+      locked.store.external_agents.pop();
+      return Err(error);
+    }
     Ok(Self::snapshot_from_locked(&locked))
   }
 
@@ -16976,6 +16916,7 @@ impl SessionManager {
       return Ok(match ext.kind {
         ExternalAgentKind::OpenaiApi => ResolvedMemberTransport::OpenAiApi { agent: ext },
         ExternalAgentKind::LocalCli => ResolvedMemberTransport::LocalCli { agent: ext },
+        ExternalAgentKind::CodexBridge | ExternalAgentKind::MuseBridge => ResolvedMemberTransport::Bridge { agent: ext },
       });
     }
     Ok(ResolvedMemberTransport::WebView { key: key.clone() })
@@ -17537,7 +17478,7 @@ impl SessionManager {
     };
     let _ = &url;
 
-    let cookie_header = {
+    let cookie_header: String = {
       #[cfg(target_os = "macos")]
       {
         let Ok(uuid) = Uuid::parse_str(&member_key.uuid) else {
@@ -17886,7 +17827,7 @@ impl SessionManager {
     eprintln!("[smoke] found {} authenticated targets", targets.len());
     for (pid, uuid, alias, tz, proxy, entry_url) in targets {
       let Ok(url) = Url::parse(&entry_url) else { continue };
-      let cookie_header = {
+      let cookie_header: String = {
         #[cfg(target_os = "macos")]
         {
           let Ok(u) = Uuid::parse_str(&uuid) else { continue };
@@ -18113,7 +18054,7 @@ impl SessionManager {
               msg_id,
               GroupReplyStatus::Error,
               None,
-              Some(Some("移动端仅支持 Hark / Muse 协议直连或 OpenAI API 成员，请确认账号已登录并开启协议直连".to_string())),
+              Some(Some("请确认 Muse 账号已登录并开启协议直连".to_string())),
               true,
             )
             .await;
@@ -18121,7 +18062,8 @@ impl SessionManager {
         }
       }
       ResolvedMemberTransport::OpenAiApi { agent }
-      | ResolvedMemberTransport::LocalCli { agent } => {
+      | ResolvedMemberTransport::LocalCli { agent }
+      | ResolvedMemberTransport::Bridge { agent } => {
         self
           .execute_external_member_turn(
             app,
@@ -18220,6 +18162,16 @@ impl SessionManager {
     });
 
     let result = match agent.kind {
+      ExternalAgentKind::CodexBridge | ExternalAgentKind::MuseBridge => {
+        if let Some(target) = &agent.bridge {
+          let state = app.state::<crate::codex_bridge::BridgeConnection>();
+          crate::codex_bridge::execute_group_turn(&state, target, &full_prompt, |partial| {
+            let _ = prog_tx.send(partial);
+          }).await
+        } else {
+          Err("缺少 Codex 群聊成员的项目绑定".to_string())
+        }
+      }
       ExternalAgentKind::OpenaiApi => {
         group_transport::execute_openai_api_turn(agent, &system_section, &user_section, |partial| {
           let _ = prog_tx.send(partial);
@@ -19801,6 +19753,37 @@ mod tests {
   }
 
   #[cfg(desktop)]
+  #[tokio::test]
+  async fn codex_group_member_is_deduplicated_and_restored() {
+    let data = std::env::temp_dir().join(format!("dualagent-group-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&data).unwrap();
+    let manager = SessionManager::new(data.clone());
+    let target = crate::storage::BridgeGroupMember {
+      origin: "https://bridge.example.invalid:7443/".to_string(),
+      account: "main".to_string(),
+      project: "website".to_string(),
+      engine: "codex".to_string(),
+    };
+    let first = manager
+      .register_bridge_member("Codex 主账号".to_string(), target.clone())
+      .await
+      .unwrap();
+    let repeated = manager
+      .register_bridge_member("Codex 主账号".to_string(), target.clone())
+      .await
+      .unwrap();
+    assert_eq!(first.external_agents.len(), 1);
+    assert_eq!(repeated.external_agents, first.external_agents);
+    assert!(first.external_agents[0].account_key().provider_id.is_codex());
+    assert!(first.external_agents[0].api_key.is_empty());
+    drop(manager);
+
+    let restored = SessionManager::new(data.clone()).get_snapshot().await;
+    assert_eq!(restored.external_agents[0].bridge, Some(target));
+    assert_eq!(restored.external_agents[0].account_key(), first.external_agents[0].account_key());
+    let _ = std::fs::remove_dir_all(data);
+  }
+
   #[tokio::test]
   async fn hybrid_external_agents_a2a_anti_loop_and_thread_bindings() {
     let temp_dir = std::env::temp_dir().join(format!("maam-hybrid-group-{}", Uuid::new_v4()));

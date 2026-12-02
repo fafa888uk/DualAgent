@@ -1,6 +1,7 @@
+# Modified for DualAgent. See LICENSE and NOTICE.
 [package]
 name = "multi-agent-account-manager"
-version = "0.3.1"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.85"
 
@@ -48,6 +49,9 @@ webpki-roots = "1"
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 arboard = { version = "3.6.1", default-features = false }
 
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
@@ -56,6 +60,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["objc2-app-kit", "WKHTTPCookieStore", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "block2"] }
 
 [target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
 tauri-runtime = "=2.12.3"
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_Registry"] }

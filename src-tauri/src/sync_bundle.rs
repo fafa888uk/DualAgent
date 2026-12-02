@@ -1,3 +1,4 @@
+// Modified for DualAgent. See LICENSE and NOTICE.
 use crate::platform::ImportedCookieSpec;
 use crate::storage::{
   now_ms, AccountRecord, CueDirectChatRecord, ExternalAgentRecord, GroupChatRecord,
@@ -1102,6 +1103,9 @@ async fn webdav_http_request(
   headers: HashMap<String, String>,
   body: Option<String>,
 ) -> Result<(u16, String), String> {
+  if !url.starts_with("https://") && headers.keys().any(|name| name.eq_ignore_ascii_case("authorization")) {
+    return Err("包含 WebDAV 登录凭据的连接必须使用 HTTPS".to_string());
+  }
   #[cfg(desktop)]
   {
     let _ = app;

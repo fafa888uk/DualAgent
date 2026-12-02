@@ -1,3 +1,4 @@
+// Modified for DualAgent. See LICENSE and NOTICE.
 use crate::storage::{now_ms, normalize_uuid, AccountKey, ExternalAgentKind, ExternalAgentRecord};
 use url::Url;
 use uuid::Uuid;
@@ -15,6 +16,7 @@ pub enum ResolvedMemberTransport {
   WebView { key: AccountKey },
   OpenAiApi { agent: ExternalAgentRecord },
   LocalCli { agent: ExternalAgentRecord },
+  Bridge { agent: ExternalAgentRecord },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -74,6 +76,7 @@ pub fn normalize_external_agent_input(
         command: String::new(),
         args: Vec::new(),
         workdir: None,
+        bridge: None,
         created_at_ms: created_at_ms.unwrap_or_else(now_ms),
       })
     }
@@ -108,8 +111,12 @@ pub fn normalize_external_agent_input(
         command: clean_cmd.to_string(),
         args: clean_args,
         workdir: clean_workdir,
+        bridge: None,
         created_at_ms: created_at_ms.unwrap_or_else(now_ms),
       })
+    }
+    ExternalAgentKind::CodexBridge | ExternalAgentKind::MuseBridge => {
+      Err("请从项目面板登记开发成员".to_string())
     }
   }
 }

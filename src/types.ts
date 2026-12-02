@@ -1,6 +1,7 @@
+// Modified for DualAgent. See LICENSE and NOTICE.
 export type ProviderId = string;
 export type AuthState = "unknown" | "authenticated" | "logged_out";
-export type ThemeMode = "system" | "light" | "dark";
+export type ThemeMode = "system" | "light" | "dark" | "oled";
 
 export interface AccountKey {
   providerId: ProviderId;
@@ -117,7 +118,7 @@ export interface GroupThreadBinding {
   updatedAtMs: number;
 }
 
-export type ExternalAgentKind = "openai_api" | "local_cli";
+export type ExternalAgentKind = "openai_api" | "local_cli" | "codex_bridge" | "muse_bridge";
 
 export interface ExternalAgentRecord {
   id: string;

@@ -1,5 +1,7 @@
+// Modified for DualAgent. See LICENSE and NOTICE.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { mountCodexPanel } from "./codex";
 import "./styles.css";
 import type {
   AccountKey,
@@ -59,6 +61,22 @@ const TIMEZONE_PRESETS: Array<{ label: string; value: string }> = [
   { label: "UTC", value: "UTC" },
 ];
 
+const PROJECT_ROLE_TEMPLATES = [
+  "项目经理 · 分解目标、跟踪依赖并整理交付证据",
+  "技术总监 · 分配工程任务并主持跨成员验收",
+  "软件架构师 · 定义模块边界和可验证的接口契约",
+  "前端工程师 · 实现交互、可访问性及界面测试",
+  "后端工程师 · 实现服务、持久化及集成测试",
+  "iOS 工程师 · 实现 iOS 功能并验证构建和真机兼容性",
+  "UI/UX 工程师 · 设计并实现可验证的用户体验",
+  "网络工程师 · 检查项目连接、协议兼容性和错误恢复",
+  "安全工程师 · 检查凭证保护、权限检查和安全回归",
+  "测试工程师 · 复现缺陷、编写测试并记录真实结果",
+  "代码审查工程师 · 审查差异、测试覆盖与回归风险",
+  "DevOps 工程师 · 维护构建环境、集成和部署验证",
+  "构建发布工程师 · 验证安装包、校验和及发布条件",
+];
+
 type ProxyPoolNodeTestResult = {
   proxy: string;
   ok: boolean;
@@ -105,6 +123,7 @@ const ICON_PROXY_STATUS = `<svg viewBox="0 0 16 16" width="13" height="13" fill=
 
 type ModalMode =
   | { kind: "none" }
+  | { kind: "codex" }
   | ({ kind: "add"; providerId: ProviderId } & AccountDraft)
   | ({ kind: "rename"; account: AccountRecord } & AccountDraft)
   | { kind: "remove"; account: AccountRecord }
@@ -319,7 +338,6 @@ const ICON_REFRESH = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none
 const ICON_EDIT = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 const ICON_TRASH = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`;
 const ICON_USER_PLUS = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>`;
-const ICON_UPDATE = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
 const ICON_SETTINGS = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
 const ICON_THEME_DARK = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
 const ICON_THEME_LIGHT = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="6.34" y1="17.66" x2="4.93" y2="19.07"/><line x1="19.07" y1="4.93" x2="17.66" y2="6.34"/></svg>`;
@@ -345,7 +363,7 @@ let themeMode: ThemeMode = loadSavedThemeMode();
 function loadSavedThemeMode(): ThemeMode {
   try {
     const raw = localStorage.getItem(THEME_STORAGE_KEY);
-    if (raw === "light" || raw === "dark" || raw === "system") {
+    if (raw === "light" || raw === "dark" || raw === "oled" || raw === "system") {
       return raw;
     }
   } catch {
@@ -358,27 +376,30 @@ function effectiveTheme(): "light" | "dark" {
   if (themeMode === "system") {
     return systemDarkQuery.matches ? "dark" : "light";
   }
-  return themeMode;
+  return themeMode === "oled" ? "dark" : themeMode;
 }
 
 function applyTheme(): void {
   document.documentElement.dataset.theme = effectiveTheme();
+  document.documentElement.toggleAttribute("data-oled", themeMode === "oled");
 }
 
 function themeLabel(mode: ThemeMode): string {
+  if (mode === "oled") return "纯黑";
   if (mode === "dark") return "深色";
   if (mode === "light") return "浅色";
   return "跟随";
 }
 
 function themeIcon(mode: ThemeMode): string {
-  if (mode === "dark") return ICON_THEME_DARK;
+  if (mode === "dark" || mode === "oled") return ICON_THEME_DARK;
   if (mode === "light") return ICON_THEME_LIGHT;
   return ICON_THEME_SYSTEM;
 }
 
 function cycleThemeMode(): void {
-  themeMode = themeMode === "system" ? "light" : themeMode === "light" ? "dark" : "system";
+  const modes: ThemeMode[] = ["system", "light", "dark", "oled"];
+  themeMode = modes[(modes.indexOf(themeMode) + 1) % modes.length];
   try {
     localStorage.setItem(THEME_STORAGE_KEY, themeMode);
   } catch {
@@ -404,8 +425,9 @@ let optimisticSwitching: AccountKey | null = null;
 let busy = false;
 let viewMode: "provider" | "groups" = "provider";
 let mobileGroupListOpen = false;
-type MobileTab = "messages" | "contacts" | "me";
-let mobileTab: MobileTab = "contacts";
+type MobileTab = "messages" | "team" | "projects" | "tasks" | "quota" | "me";
+let openCodexAccountForm = false;
+let mobileTab: MobileTab = "team";
 let mobileQuickMenuOpen = false;
 let mobileContactQuery = "";
 const MOBILE_COLLAPSED_GROUPS_KEY = "maam.mobile.collapsedGroups";
@@ -586,7 +608,7 @@ function groupHasNeedsAuth(group: GroupChatRecord): boolean {
 }
 
 function isExternalProviderId(providerId: ProviderId): boolean {
-  return providerId === "api" || providerId === "cli";
+  return providerId === "api" || providerId === "cli" || providerId === "codex" || providerId === "muse_code";
 }
 
 function findAccountRecord(state: ManagerSnapshot, key: AccountKey | null): AccountRecord | undefined {
@@ -620,7 +642,7 @@ function resolveMemberMeta(
       isExternal: true,
       ext,
       alias: ext?.name ?? key.uuid.slice(0, 6),
-      providerShort: key.providerId === "api" ? "API" : "CLI",
+      providerShort: memberProviderTag(key.providerId),
       loggedOut: !ext,
       pageError: null,
       warm: Boolean(ext),
@@ -651,6 +673,12 @@ function resolveMemberCategory(
   if (key.providerId === "cli") {
     return { id: "cli", label: "本地 CLI" };
   }
+  if (key.providerId === "codex") {
+    return { id: "codex", label: "Codex" };
+  }
+  if (key.providerId === "muse_code") {
+    return { id: "muse_code", label: "Muse Code" };
+  }
   const pInfo = state.providers.find((p) => p.id === key.providerId);
   return {
     id: pInfo?.id ?? key.providerId,
@@ -674,6 +702,8 @@ function groupByMemberCategory<T extends { key: AccountKey }>(
   }
   const orderedIds: string[] = [
     ...state.providers.map((p) => p.id),
+    "muse_code",
+    "codex",
     "api",
     "cli",
   ];
@@ -710,7 +740,7 @@ function renderMemberAvatarNode(
 ): string {
   if (externalKind) {
     const extCls = externalKind === "openai_api" ? "ext-api" : "ext-cli";
-    const badge = externalKind === "openai_api" ? "API" : "CLI";
+    const badge = { codex_bridge: "CX", muse_bridge: "M", openai_api: "API", local_cli: "CLI" }[externalKind];
     return `<div class="avatar ${extCls} ${escapeHtml(extraClass)}">${badge}</div>`;
   }
   if (acc?.avatarUrl) {
@@ -1254,20 +1284,6 @@ async function runCheckForUpdates(silent: boolean): Promise<void> {
   }
 }
 
-async function maybeAutoCheckForUpdates(): Promise<void> {
-  if (updateState.checking || updateState.installing) return;
-  const now = Date.now();
-  if (updateState.lastCheckedAt === 0) {
-    if (updateState.lastFailedAt === 0 || now - updateState.lastFailedAt >= 2 * 60 * 1000) {
-      await runCheckForUpdates(true);
-    }
-    return;
-  }
-  const interval = updateState.result?.hasUpdate ? 2 * 60 * 60 * 1000 : 30 * 60 * 1000;
-  if (now - updateState.lastCheckedAt >= interval) {
-    await runCheckForUpdates(true);
-  }
-}
 
 async function runDownloadAndInstall(): Promise<void> {
   const res = updateState.result;
@@ -1531,12 +1547,21 @@ function formatGroupPickerHint(
   if (ineligibleCount > 0) {
     return `已自动过滤 ${ineligibleCount} 个未登录或登录失效网页账号（已选 ${selectedCount}/30）。`;
   }
-  return `支持网页账号与 API / CLI 混合协同（已选 ${selectedCount}/30）。`;
+  return `支持已登录的 Muse 账号（已选 ${selectedCount}/30）。`;
 }
 
 function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   const platform = state.platform;
   if (modal.kind === "none") return "";
+  if (modal.kind === "codex") {
+    return `
+      <div class="da-codex-overlay">
+        <section class="modal-card da-codex-modal" role="dialog" aria-modal="true" aria-label="Codex 开发中心">
+          <button id="da-close-codex" class="mini-btn" type="button">关闭开发中心</button>
+          <div data-codex-panel="develop"></div>
+        </section>
+      </div>`;
+  }
   if (modal.kind === "update") {
     return renderUpdateModal();
   }
@@ -1604,27 +1629,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         ? `
           <div class="sync-section">
             <div class="sync-section-title">作为发送端（生成临时加密共享）</div>
-            <label class="sync-relay-toggle">
-              <input id="sync-relay-toggle" type="checkbox" ${modal.relayEnabled ? "checked" : ""} ${busyAny ? "disabled" : ""} />
-              <span>启用官网 / Cloudflare 加密中转通道（默认关闭，跨网或开代理时可选）</span>
-            </label>
-            ${
-              modal.relayEnabled
-                ? `
-              <div class="sync-privacy-note">不收集任何用户数据：每次同步均在本地随机生成一次性 256-bit 密钥进行 AES-256-GCM 端到端加密，密钥仅包含在二维码/同步串中，绝不上传服务端；服务端仅临时暂存纯密文，无法解密，3 分钟或拉取完成后立即销毁。</div>
-              <div class="sync-inline-row">
-                <input id="sync-relay-url" class="modal-input" maxlength="260" placeholder="官网或自建 Cloudflare Worker 地址（https://...）" value="${escapeHtml(modal.relayUrlDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
-                <button id="sync-lan-start-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.lanShareBusy ? "上传密文中..." : isRelayActive ? "重新生成" : "生成随机加密中转码"}</button>
-              </div>
-            `
-                : `
               <div class="modal-hint">默认仅通过本地局域网点对点直连（3 分钟或最多 3 次拉取后自动关闭）。</div>
               <div class="sync-inline-row">
                 <input id="sync-lan-share-pass" class="modal-input" maxlength="64" placeholder="同步口令（留空自动生成 6 位数字 PIN）" value="${escapeHtml(modal.lanSharePassDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
                 <button id="sync-lan-start-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.lanShareBusy ? "开启中..." : shareInfo && !isRelayActive ? "重新开启" : "开启共享"}</button>
               </div>
-            `
-            }
             ${
               shareInfo
                 ? `
@@ -1636,7 +1645,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   <span class="sync-meta-label">${isRelayActive ? "端到端加密" : "同步口令"}</span>
                   <span class="sync-meta-val">${escapeHtml(shareInfo.passphrase)}</span>
                   <span class="sync-meta-label">打包内容</span>
-                  <span>${shareInfo.accountCount} 个账号（含 ${shareInfo.cookieAccountCount} 个登录态）</span>
+                  <span>${shareInfo.accountCount} 个账号</span>
                   <span class="sync-meta-label">${isRelayActive ? "销毁策略" : "有效期"}</span>
                   <span>约 3 分钟 / 最多 ${shareInfo.maxDownloads} 次拉取${isRelayActive ? "后自动销毁" : ""}</span>
                 </div>
@@ -1681,7 +1690,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </div>
           <div class="sync-section">
             <div class="sync-section-title">端到端加密上传与增量拉取</div>
-            <div class="sync-privacy-note">所有账号、时区、群聊与 Cookie（代理配置按上方开关决定）均在本地使用 AES-256-GCM 加密后上传，WebDAV 网盘仅保存密文（加密口令不会保存或上传）；拉取采用增量合并，不删除本机已有账号。</div>
+            <div class="sync-privacy-note">Muse 账号备注、时区和群聊均在本地使用 AES-256-GCM 加密后上传，WebDAV 网盘仅保存密文（加密口令不会保存或上传）；拉取采用增量合并，不删除本机已有账号。</div>
             <input id="sync-webdav-sync-pass" class="modal-input" type="password" maxlength="128" placeholder="设置/输入端到端加密口令（至少 4 位，两端需一致）" value="${escapeHtml(modal.webdavSyncPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
             <div class="sync-ops-row">
               <button id="sync-webdav-push-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavPushBusy ? "加密上传中..." : "加密上传到 WebDAV"}</button>
@@ -1692,7 +1701,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           : `
           <div class="sync-section">
             <div class="sync-section-title">导出加密备份（.maam）</div>
-            <div class="modal-hint">AES-256-GCM 端到端加密包含所有账号、时区、群聊与 Cookie 登录态（代理配置按上方开关决定）。</div>
+            <div class="modal-hint">AES-256-GCM 端到端加密包含 Muse 账号备注、时区和群聊。</div>
             <div class="sync-inline-row">
               <input id="sync-file-export-pass" class="modal-input" type="password" maxlength="128" placeholder="设置加密口令（至少 4 位）" value="${escapeHtml(modal.fileExportPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
               <button id="sync-file-export-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.fileExportBusy ? "导出中..." : "导出备份"}</button>
@@ -1700,7 +1709,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             ${
               exportRes
                 ? `
-              <div class="modal-hint">已加密 ${exportRes.accountCount} 个账号（${exportRes.cookieAccountCount} 个含 Cookie）。${exportRes.savedPath ? `<br/>已保存：<code>${escapeHtml(exportRes.savedPath)}</code>` : ""}</div>
+              <div class="modal-hint">已加密 ${exportRes.accountCount} 个账号。${exportRes.savedPath ? `<br/>已保存：<code>${escapeHtml(exportRes.savedPath)}</code>` : ""}</div>
               <div class="sync-ops-row">
                 ${exportRes.downloadId != null ? `<button id="sync-file-reveal-btn" class="mini-btn" type="button">打开文件位置</button>` : ""}
                 <button id="sync-file-download-btn" class="mini-btn" type="button">保存 .maam 文件</button>
@@ -1730,15 +1739,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <button id="sync-tab-webdav" class="sync-tab-btn ${modal.tab === "webdav" ? "active" : ""}" type="button" ${busyAny ? "disabled" : ""}>WebDAV 云同步</button>
             <button id="sync-tab-file" class="sync-tab-btn ${modal.tab === "file" ? "active" : ""}" type="button" ${busyAny ? "disabled" : ""}>加密备份文件</button>
           </div>
-          <label class="sync-relay-toggle">
-            <input id="sync-include-proxy-toggle" type="checkbox" ${modal.includeProxy ? "checked" : ""} ${busyAny ? "disabled" : ""} />
-            <span>同步 / 导出时包含账号代理配置（默认关闭，跨设备建议关闭）</span>
-          </label>
           ${syncAccountPickerHtml}
           ${tabBody}
           ${
             summary
-              ? `<div class="sync-summary-box">同步成功：新增 ${summary.addedAccounts} 个账号，更新 ${summary.updatedAccounts} 个账号，写入 ${summary.importedCookieAccounts} 个登录态${summary.mergedGroups > 0 ? `，合并 ${summary.mergedGroups} 个群聊` : ""}${summary.skippedCookieAccounts > 0 ? `（${summary.skippedCookieAccounts} 个 Cookie 写入跳过）` : ""}</div>`
+              ? `<div class="sync-summary-box">同步成功：新增 ${summary.addedAccounts} 个账号，更新 ${summary.updatedAccounts} 个账号${summary.mergedGroups > 0 ? `，合并 ${summary.mergedGroups} 个群聊` : ""}${summary.skippedCookieAccounts > 0 ? `（${summary.skippedCookieAccounts} 个 Cookie 写入跳过）` : ""}</div>`
               : ""
           }
           ${modal.copyHint ? `<div class="modal-hint">${escapeHtml(modal.copyHint)}</div>` : ""}
@@ -1937,7 +1942,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const gModal = modal;
     const editing = Boolean(gModal.group);
     const saving = Boolean(gModal.saving);
-    const extAgents = state.externalAgents ?? [];
+    const extAgents = (state.externalAgents ?? []).filter((agent) => agent.kind === "codex_bridge" || agent.kind === "muse_bridge");
     const eligibleCount =
       state.accounts.filter((a) => isAccountGroupEligible(state, a)).length + extAgents.length;
     const ineligibleCount = state.accounts.length + extAgents.length - eligibleCount;
@@ -1991,9 +1996,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       .filter(Boolean)
       .join("");
 
-    const extKindGroups: Array<{ kind: ExternalAgentKind; title: string; pid: "api" | "cli" }> = [
-      { kind: "openai_api", title: "OpenAI API", pid: "api" },
-      { kind: "local_cli", title: "本地 CLI", pid: "cli" },
+    const extKindGroups: Array<{ kind: ExternalAgentKind; title: string; pid: "codex" | "muse_code" }> = [
+      { kind: "muse_bridge", title: "Muse Code", pid: "muse_code" },
+      { kind: "codex_bridge", title: "Codex", pid: "codex" },
     ];
     const externalGroupHtml = extKindGroups
       .map(({ kind, title, pid }) => {
@@ -2008,10 +2013,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   const checked = gModal.selectedMembers.some(
                     (m) => m.providerId === pid && m.uuid === ext.id
                   );
-                  const sub =
-                    ext.kind === "openai_api"
-                      ? ext.model
-                      : ext.command;
+                  const sub = "Bridge";
                   return `
                     <button
                       class="group-member-option ${checked ? "selected" : ""}"
@@ -2053,7 +2055,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <input id="modal-group-name-input" class="modal-input" maxlength="32" placeholder="群聊名称（如：产品头脑风暴）" aria-label="群聊名称" value="${escapeHtml(gModal.nameDraft)}" ${saving ? "disabled" : ""} />
           <div class="group-picker-head-row">
             <div class="modal-desc">选择参与群聊的网页账号或 API / CLI 成员</div>
-            <button id="open-external-agents-from-group-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>+ 管理 API/CLI</button>
           </div>
           <div class="group-member-picker">
             ${pickerContent || `<div class="group-picker-empty">当前没有可用成员，可登录网页或点击右上角添加 API / CLI</div>`}
@@ -2172,6 +2173,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               </div>
               <input
                 class="modal-input role-input"
+                list="dualagent-role-templates"
                 maxlength="120"
                 data-role-provider="${escapeHtml(m.providerId)}"
                 data-role-uuid="${escapeHtml(m.uuid)}"
@@ -2186,6 +2188,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         .join("");
 
       tabBody = `
+        <datalist id="dualagent-role-templates">${PROJECT_ROLE_TEMPLATES.map((role) => `<option value="${escapeHtml(role)}"></option>`).join("")}</datalist>
         <div class="modal-desc">配置各成员专属分工指令，并可查看/重置网页成员绑定的群聊独立会话 URL。</div>
         <div class="role-list">${roleRowsHtml || `<div class="group-picker-empty">暂无成员</div>`}</div>
       `;
@@ -2651,9 +2654,6 @@ function renderAccountRowHtml(
             <button class="action-icon-btn lightweight-toggle-btn ${acc.lightweightChat ? "active" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(acc.uuid)}" data-lightweight-enabled="${acc.lightweightChat ? "1" : "0"}" title="${acc.lightweightChat ? "当前为原生轻量单聊，点击切回网页端" : "开启原生轻量单聊（省内存防遮挡）"}" aria-label="切换原生轻量单聊" type="button">${ICON_BOLT}</button>
           ` : ""}
           ${supportsCookieCopy ? `
-            <button class="action-icon-btn copy-cookie-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-copy-cookie-uuid="${escapeHtml(acc.uuid)}" data-copy-label="复制 Cookie" aria-label="复制 Cookie" type="button">
-              <span class="copy-cookie-icon" aria-hidden="true"></span>
-            </button>
           ` : ""}
           <button class="action-icon-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" title="账号设置" type="button">${ICON_EDIT}</button>
           <button class="action-icon-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="从本机移除" type="button">${ICON_TRASH}</button>
@@ -2709,7 +2709,8 @@ function renderMobileQuickMenu(state: ManagerSnapshot): string {
             `<button class="mobile-quick-item" data-quick-add-provider="${escapeHtml(p.id)}" type="button">${renderProviderLogo(p, "mobile-quick-logo")}<span>新增 ${escapeHtml(p.shortName)} 账号</span></button>`
         )
         .join("")}
-      <button class="mobile-quick-item" data-quick-action="external" type="button">${ICON_USER_PLUS}<span>API / CLI 成员</span></button>
+      <button class="mobile-quick-item" data-open-codex-auth type="button">${ICON_USER_PLUS}<span>新增 Codex 账号</span></button>
+      <button class="mobile-quick-item" data-open-codex type="button">${ICON_USER_PLUS}<span>连接开发设备</span></button>
       <button class="mobile-quick-item" data-quick-action="sync" type="button">${ICON_SYNC}<span>多端加密同步</span></button>
     </div>
   `;
@@ -2999,59 +3000,9 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
     })
     .join("");
 
-  const extAgents = state.externalAgents ?? [];
-  const filteredExts = query
-    ? extAgents.filter(
-        (e) =>
-          e.name.toLowerCase().includes(query) ||
-          (e.model ?? "").toLowerCase().includes(query)
-      )
-    : extAgents;
-  const extCollapsed = !forceExpand && mobileCollapsedGroups.has("external");
-  const extSectionHtml =
-    query && filteredExts.length === 0
-      ? ""
-      : `
-        <div class="qq-section">
-          <div class="qq-section-head" data-toggle-qq-group="external">
-            <span class="qq-chevron ${extCollapsed ? "collapsed" : ""}">▾</span>
-            <span class="qq-section-icon">${ICON_USER_PLUS}</span>
-            <span class="qq-section-title">API / CLI 成员</span>
-            <span class="qq-section-count">${filteredExts.length}</span>
-            <button id="manage-external-agents-btn" class="qq-head-manage-btn" type="button">管理</button>
-          </div>
-          ${
-            extCollapsed
-              ? ""
-              : `<div class="qq-section-body">
-                  ${
-                    filteredExts.length === 0
-                      ? `<div class="qq-empty-hint">暂无外部成员，点击「管理」添加 OpenAI API</div>`
-                      : filteredExts
-                          .map(
-                            (ext) => `
-                            <div class="im-chat-row qq-ext-item" data-mobile-ext-chat-id="${escapeHtml(ext.id)}">
-                              <div class="avatar-wrap">${renderMemberAvatarNode(state, undefined, ext.name, "", ext.kind)}</div>
-                              <div class="im-chat-main">
-                                <div class="im-chat-top">
-                                  <span class="im-chat-name">${escapeHtml(ext.name)}</span>
-                                  <span class="group-count-pill">${ext.kind === "openai_api" ? "API" : "CLI"}</span>
-                                </div>
-                                <div class="im-chat-preview">${escapeHtml(ext.kind === "openai_api" ? `${ext.model} · ${ext.baseUrl}` : `${ext.command} ${ext.args.join(" ")}`.trim())}</div>
-                              </div>
-                            </div>
-                          `
-                          )
-                          .join("")
-                  }
-                </div>`
-          }
-        </div>
-      `;
-
   return `
     <div class="mobile-im-header">
-      <div class="mobile-im-title">联系人</div>
+      <div class="mobile-im-title">团队</div>
       <div class="mobile-im-header-actions">
         <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="快捷菜单" aria-label="快捷菜单">${ICON_PLUS}</button>
       </div>
@@ -3068,17 +3019,40 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
       <div class="qq-group-list">
         ${groupsHtml}
         ${providerSectionsHtml}
-        ${extSectionHtml}
+        <div class="qq-section">
+          <button class="qq-section-head" data-open-codex type="button">
+            <span class="qq-section-title">Codex 账号</span>
+            <span class="qq-chevron">›</span>
+          </button>
+        </div>
       </div>
     </div>
   `;
 }
 
+function renderCodexMobileTab(state: ManagerSnapshot, tab: "projects" | "tasks" | "quota"): string {
+  const accounts = state.accounts.filter((account) => account.providerId === "muse");
+  const muse = tab === "quota" ? `
+    <section class="qq-section">
+      <div class="qq-section-head"><span class="qq-section-title">Muse</span></div>
+      <div class="qq-section-body">
+        ${accounts.length
+          ? accounts.map((account, index) => renderAccountRowHtml(state, account, index, accounts.length, true, false, false, false)).join("")
+          : '<div class="qq-empty-hint">暂无 Muse 账号</div>'}
+      </div>
+    </section>` : "";
+  return `
+    <div class="mobile-im-header"><div class="mobile-im-title">${ {quota: "额度中心", projects: "项目", tasks: "任务"}[tab]}</div></div>
+    <div class="mobile-im-scroll da-codex-mobile">
+      ${muse}
+      ${tab === "quota" ? '<h2 class="da-codex">Codex</h2>' : ""}
+      <div data-codex-panel="${tab}"></div>
+    </div>`;
+}
+
 function renderMobileMeTab(state: ManagerSnapshot): string {
-  const hasUpdate = Boolean(updateState.result?.hasUpdate);
   const supportsPool = state.platform === "ios" || supportsAccountProxy(state.platform);
   const poolCount = (state.proxyPools ?? []).length;
-  const extCount = (state.externalAgents ?? []).length;
 
   return `
     <div class="mobile-im-header">
@@ -3088,14 +3062,19 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
     <div class="mobile-im-scroll">
       <div class="me-scroll-content">
         <div class="me-profile-card">
-          <img src="/logos/app-logo.svg" alt="叠号" class="me-profile-logo" draggable="false" />
+          <img src="/logos/app-logo.svg" alt="DualAgent" class="me-profile-logo" draggable="false" />
           <div class="me-profile-meta">
-            <div class="me-profile-name">叠号</div>
-            <div class="me-profile-sub">${state.accounts.length} 个账号 · ${state.groupChats.length} 个群聊 · ${extCount} 个 API/CLI</div>
+            <div class="me-profile-name">DualAgent</div>
+            <div class="me-profile-sub">${state.accounts.length} 个账号 · ${state.groupChats.length} 个群聊</div>
           </div>
         </div>
 
         <div class="me-section-title">账号与协作</div>
+          <button data-open-quota class="me-cell" type="button">
+            <span class="me-cell-icon">${ICON_SYNC}</span>
+            <span class="me-cell-main"><span class="me-cell-label">额度中心</span></span>
+            <span class="me-cell-arrow">›</span>
+          </button>
         <div class="me-section">
           <button id="sync-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_SYNC}</span>
@@ -3103,15 +3082,6 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               <span class="me-cell-label">多端加密同步</span>
               <span class="me-cell-sub">局域网 / WebDAV / 文件导入导出</span>
             </span>
-            <span class="me-cell-arrow">›</span>
-          </button>
-          <button id="manage-external-agents-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${ICON_USER_PLUS}</span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">API / CLI 外部成员</span>
-              <span class="me-cell-sub">OpenAI 兼容接口成员管理</span>
-            </span>
-            <span class="me-cell-val">${extCount}</span>
             <span class="me-cell-arrow">›</span>
           </button>
           <button id="create-group-btn" class="me-cell" type="button">
@@ -3157,14 +3127,6 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             <span class="me-cell-val">${themeLabel(themeMode)}</span>
             <span class="me-cell-arrow">›</span>
           </button>
-          <button id="check-update-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${ICON_UPDATE}</span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">检查更新</span>
-            </span>
-            ${hasUpdate ? `<span class="me-update-badge">v${escapeHtml(updateState.result!.latestVersion)}</span>` : ""}
-            <span class="me-cell-arrow">›</span>
-          </button>
         </div>
       </div>
     </div>
@@ -3181,7 +3143,6 @@ function renderMiddleContent(state: ManagerSnapshot, provider: ProviderInfo): st
   const noticeHtml = renderNoticeBarHtml(state);
   const conflictsHtml = renderConflictsHtml(state);
 
-  const hasUpdate = Boolean(updateState.result?.hasUpdate);
   const mobileSyncBtn = isMobile
     ? `<button id="sync-btn" class="ghost-icon-btn" type="button" title="多端加密同步">${ICON_SYNC}</button>`
     : "";
@@ -3191,9 +3152,7 @@ function renderMiddleContent(state: ManagerSnapshot, provider: ProviderInfo): st
   const mobileSettingsBtn = isMobile
     ? `<button id="settings-btn" class="ghost-icon-btn" type="button" title="应用设置">${ICON_SETTINGS}</button>`
     : "";
-  const mobileUpdateBtn = isMobile
-    ? `<button id="check-update-btn" class="ghost-icon-btn update-trigger-btn ${hasUpdate ? "has-update" : ""}" type="button" title="${hasUpdate ? `发现新版本 v${escapeHtml(updateState.result!.latestVersion)}` : "检查更新"}">${ICON_UPDATE}${hasUpdate ? `<span class="update-dot"></span>` : ""}</button>`
-    : "";
+
 
   const poolCount = (state.proxyPools ?? []).length;
   const headerBtnHtml = provider.enabled
@@ -3201,12 +3160,11 @@ function renderMiddleContent(state: ManagerSnapshot, provider: ProviderInfo): st
       ${mobileSyncBtn}
       ${mobileThemeBtn}
       ${mobileSettingsBtn}
-      ${mobileUpdateBtn}
       ${!isMobile ? `<button id="sync-all-btn" class="ghost-icon-btn" type="button" title="刷新已就绪账号额度">${ICON_REFRESH}</button>` : ""}
       <button id="open-site-btn" class="ghost-icon-btn" type="button" title="在浏览器中打开 ${escapeHtml(provider.shortName)} 官网">${ICON_EXTERNAL}</button>
       <button id="add-account-btn" class="icon-btn primary" type="button">+ 新增</button>
     `
-    : `${mobileSyncBtn}${mobileThemeBtn}${mobileSettingsBtn}${mobileUpdateBtn}<button id="open-site-btn" class="icon-btn primary" type="button">打开官网 ${ICON_EXTERNAL}</button>`;
+    : `${mobileSyncBtn}${mobileThemeBtn}${mobileSettingsBtn}<button id="open-site-btn" class="icon-btn primary" type="button">打开官网 ${ICON_EXTERNAL}</button>`;
 
   const showSmartTools = provider.enabled && providerAccounts.length >= 2 && state.conflicts.length === 0;
   const showPoolTool = provider.enabled && supportsProxy && state.conflicts.length === 0;
@@ -4057,6 +4015,8 @@ function memberProviderTag(providerId: string): string {
   if (providerId === "cue") return "Cue";
   if (providerId === "api") return "API";
   if (providerId === "cli") return "CLI";
+  if (providerId === "codex") return "Codex";
+  if (providerId === "muse_code") return "Muse Code";
   return providerId;
 }
 
@@ -4442,7 +4402,6 @@ function formatComposerHintText(
 function renderGroupMiddleContent(state: ManagerSnapshot, provider: ProviderInfo): string {
   const noticeHtml = renderNoticeBarHtml(state);
 
-  const extCount = (state.externalAgents ?? []).length;
 
   const listBody =
     state.groupChats.length === 0
@@ -4520,7 +4479,6 @@ function renderGroupMiddleContent(state: ManagerSnapshot, provider: ProviderInfo
       </div>
       <div class="header-actions">
         ${isMobilePlatform(state.platform) ? `<button id="settings-btn" class="ghost-icon-btn" type="button" title="应用设置">${ICON_SETTINGS}</button>` : ""}
-        <button id="manage-external-agents-btn" class="icon-btn ext-header-btn" type="button" title="管理直连 OpenAI API 与本地 CLI 成员">API/CLI${extCount > 0 ? ` (${extCount})` : ""}</button>
         <button id="create-group-btn" class="icon-btn primary" type="button">+ 创建群聊</button>
       </div>
     </div>
@@ -4951,15 +4909,6 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                 cat.items.length > 0 &&
                 cat.items.every((m) => selectedTargets.some((t) => sameAccountKey(t, m.key)));
               const isAutoActive = selectedAutoIds.includes(cat.id);
-              const autoBtnHtml =
-                cat.items.length >= 2
-                  ? `<button
-                      class="group-target-chip target-auto-chip ${isAutoActive ? "active" : ""}"
-                      data-group-target-auto="${escapeHtml(cat.id)}"
-                      title="${escapeHtml(cat.label)} 按剩余额度自动轮换选号（与该类具体 @ 互斥）"
-                      type="button"
-                    >自动</button>`
-                  : "";
               return `
                 <div class="target-category-group">
                   <button
@@ -4970,7 +4919,6 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                     type="button"
                   >${renderCategoryIcon(state, cat)}</button>
                   <div class="target-category-items">
-                    ${autoBtnHtml}
                     ${cat.items
                       .map((m) => {
                         const selectedIdx = selectedTargets.findIndex((t) =>
@@ -5084,7 +5032,9 @@ function render(): void {
           ? renderMobileMessagesTab(snapshot)
           : mobileTab === "me"
             ? renderMobileMeTab(snapshot)
-            : renderMobileContactsTab(snapshot);
+            : mobileTab === "team"
+              ? renderMobileContactsTab(snapshot)
+              : renderCodexMobileTab(snapshot, mobileTab);
       root.innerHTML = `
         <div class="mobile-shell mobile-im-shell">
           <div class="mobile-im-body">${mobileBodyHtml}</div>
@@ -5093,9 +5043,17 @@ function render(): void {
               <span class="mobile-nav-icon">${ICON_GROUP}${anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
               <span class="mobile-nav-label">消息</span>
             </button>
-            <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
+            <button class="mobile-nav-item ${mobileTab === "team" ? "active" : ""}" data-mobile-tab="team" type="button">
               <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
-              <span class="mobile-nav-label">联系人</span>
+              <span class="mobile-nav-label">团队</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "projects" ? "active" : ""}" data-mobile-tab="projects" type="button">
+              <span class="mobile-nav-icon">${ICON_SETTINGS}</span>
+              <span class="mobile-nav-label">项目</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "tasks" ? "active" : ""}" data-mobile-tab="tasks" type="button">
+              <span class="mobile-nav-icon">${ICON_SYNC}</span>
+              <span class="mobile-nav-label">任务</span>
             </button>
             <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
               <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
@@ -5111,8 +5069,8 @@ function render(): void {
     root.innerHTML = `
       <div class="desktop-shell">
         <aside class="service-rail">
-          <div class="rail-brand" title="叠号 · AI 助手账号切换器">
-            <img src="/logos/app-logo.svg" alt="叠号" class="rail-brand-img" draggable="false" />
+          <div class="rail-brand" title="DualAgent · Muse 与 Codex">
+            <img src="/logos/app-logo.svg" alt="DualAgent" class="rail-brand-img" draggable="false" />
           </div>
           <div class="rail-divider"></div>
           <div class="rail-providers">
@@ -5134,6 +5092,10 @@ function render(): void {
               .join("")}
           </div>
           <div class="rail-footer">
+            <button class="rail-util-btn" data-open-codex type="button" title="Codex 开发中心">
+              ${ICON_SETTINGS}
+              <span class="rail-util-label">Codex</span>
+            </button>
             <button
               id="sync-btn"
               class="rail-util-btn"
@@ -5162,16 +5124,6 @@ function render(): void {
               ${themeIcon(themeMode)}
               <span class="rail-util-label">${themeLabel(themeMode)}</span>
             </button>
-            <button
-              id="check-update-btn"
-              class="rail-util-btn ${updateState.result?.hasUpdate ? "has-update" : ""}"
-              title="${updateState.result?.hasUpdate ? `发现新版本 v${escapeHtml(updateState.result.latestVersion)}（点击更新）` : "检查更新"}"
-              type="button"
-            >
-              ${ICON_UPDATE}
-              <span class="rail-util-label">${updateState.result?.hasUpdate ? "新版本" : "更新"}</span>
-              ${updateState.result?.hasUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}
-            </button>
           </div>
         </aside>
         <section class="middle-column">
@@ -5183,6 +5135,24 @@ function render(): void {
   }
 
   bindEvents(snapshot, provider);
+  const codexPanel = root.querySelector<HTMLElement>("[data-codex-panel]");
+  if (codexPanel) {
+    const panelMode = codexPanel.dataset.codexPanel;
+    const mode = panelMode === "quota" || panelMode === "projects" || panelMode === "tasks" ? panelMode : "develop";
+    mountCodexPanel(codexPanel, isMobile, mode, (updated) => {
+      snapshot = updated;
+      rerenderPreservingScroll();
+    }, () => {
+      if (isMobile) {
+        mobileTab = "team";
+        render();
+      }
+    });
+    if (openCodexAccountForm) {
+      openCodexAccountForm = false;
+      codexPanel.querySelector<HTMLButtonElement>("[data-codex-new-account]")?.click();
+    }
+  }
   if (accountInputSelection) {
     const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
       `#${accountInputSelection.id}`
@@ -5199,6 +5169,31 @@ function render(): void {
 }
 
 function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+  document.querySelector<HTMLButtonElement>("[data-open-quota]")?.addEventListener("click", () => {
+    mobileTab = "quota";
+    render();
+  });
+  document.querySelector<HTMLButtonElement>("[data-open-codex-auth]")?.addEventListener("click", () => {
+    openCodexAccountForm = true;
+    mobileQuickMenuOpen = false;
+    mobileTab = "projects";
+    render();
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-open-codex]").forEach((button) => {
+    button.onclick = () => {
+      mobileQuickMenuOpen = false;
+      if (isMobilePlatform(state.platform)) {
+        mobileTab = "projects";
+        mobileGroupListOpen = true;
+        render();
+      } else {
+        void setModal({ kind: "codex" });
+      }
+    };
+  });
+  document.querySelector<HTMLButtonElement>("#da-close-codex")?.addEventListener("click", () => {
+    void setModal({ kind: "none" });
+  });
   const openSyncModal = async () => {
     if (modal.kind !== "none") return;
     let savedRelay = "";
@@ -5361,7 +5356,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelector("#mobile-goto-contacts-btn")?.addEventListener("click", () => {
-    mobileTab = "contacts";
+    mobileTab = "team";
     render();
   });
 
@@ -5835,7 +5830,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         groupId: gid,
         content: raw,
         targetMembers: chosen.length > 0 ? chosen : null,
-        autoChannels: chosenAutoChannels.length > 0 ? chosenAutoChannels : null,
+        autoChannels: null,
       });
       if (ok) {
         forceChatScrollBottomKeys.add(`group:${gid}`);
@@ -7991,10 +7986,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       }
       const hintEl = document.querySelector<HTMLElement>("#modal-group-hint");
       if (hintEl) {
-        const extCount = (state.externalAgents ?? []).length;
         const eligibleCount =
-          state.accounts.filter((a) => isAccountGroupEligible(state, a)).length + extCount;
-        const ineligibleCount = state.accounts.length + extCount - eligibleCount;
+          state.accounts.filter((a) => isAccountGroupEligible(state, a)).length;
+        const ineligibleCount = state.accounts.length - eligibleCount;
         hintEl.textContent = formatGroupPickerHint(
           eligibleCount,
           ineligibleCount,
@@ -8937,23 +8931,14 @@ async function bootstrap(): Promise<void> {
   syncViewModeFromSnapshot(snapshot);
   render();
   void refreshProxyHealth(snapshot.selectedProviderId);
-  setTimeout(() => {
-    void runCheckForUpdates(true);
-  }, 3000);
-  window.setInterval(() => {
-    void maybeAutoCheckForUpdates();
-  }, 30 * 60 * 1000);
-  window.addEventListener("focus", () => {
-    void maybeAutoCheckForUpdates();
-  });
-  window.addEventListener("online", () => {
-    void maybeAutoCheckForUpdates();
-  });
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
-      void maybeAutoCheckForUpdates();
-    }
-  });
+
 }
 
-void bootstrap();
+void bootstrap().catch((error: unknown) => {
+  const root = document.getElementById("app");
+  if (!root) return;
+  const message = document.createElement("p");
+  message.setAttribute("role", "alert");
+  message.textContent = "DualAgent 启动失败。请重新打开应用。 " + String(error);
+  root.replaceChildren(message);
+});

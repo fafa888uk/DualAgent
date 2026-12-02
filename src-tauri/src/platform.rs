@@ -1,3 +1,4 @@
+// Modified for DualAgent. See LICENSE and NOTICE.
 #[cfg(desktop)]
 use std::path::Path;
 #[cfg(desktop)]
@@ -505,7 +506,7 @@ pub fn format_account_proxy(proxy: &url::Url) -> String {
 #[cfg(windows)]
 pub fn windows_proxy_browser_args(proxy: &url::Url) -> String {
   format!(
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+    "--disable-features=msWebOOUI,msPdfOOUI \
      --autoplay-policy=no-user-gesture-required --proxy-server={}",
     format_account_proxy(proxy)
   )
@@ -3408,7 +3409,8 @@ mod tests {
     let url80 = parse_account_proxy("http://proxy.local:80").unwrap().unwrap();
     let args80 = windows_proxy_browser_args(&url80);
     assert!(args80.contains("--proxy-server=http://proxy.local:80"));
-    assert!(args80.contains("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"));
+    assert!(args80.contains("--disable-features=msWebOOUI,msPdfOOUI"));
+    assert!(!args80.contains("msSmartScreenProtection"));
     assert!(args80.contains("--autoplay-policy=no-user-gesture-required"));
 
     let ipv6 = parse_account_proxy("http://[::1]:7890").unwrap().unwrap();

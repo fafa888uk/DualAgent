@@ -1,3 +1,4 @@
+// Modified for DualAgent. See LICENSE and NOTICE.
 use crate::providers::ProviderId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -34,6 +35,7 @@ pub struct WebDavConfig {
   #[serde(default)]
   pub username: String,
   #[serde(default)]
+  #[serde(skip_serializing)]
   pub password: String,
   #[serde(default = "default_webdav_filename")]
   pub filename: String,
@@ -239,6 +241,17 @@ pub struct GroupThreadBinding {
 pub enum ExternalAgentKind {
   OpenaiApi,
   LocalCli,
+  CodexBridge,
+  MuseBridge,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BridgeGroupMember {
+  pub origin: String,
+  pub account: String,
+  pub project: String,
+  #[serde(default)]
+  pub engine: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -259,6 +272,8 @@ pub struct ExternalAgentRecord {
   pub args: Vec<String>,
   #[serde(default)]
   pub workdir: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub bridge: Option<BridgeGroupMember>,
   #[serde(default)]
   pub created_at_ms: u64,
 }
@@ -269,6 +284,8 @@ impl ExternalAgentRecord {
       provider_id: match self.kind {
         ExternalAgentKind::OpenaiApi => ProviderId::api(),
         ExternalAgentKind::LocalCli => ProviderId::cli(),
+        ExternalAgentKind::CodexBridge => ProviderId::codex(),
+        ExternalAgentKind::MuseBridge => ProviderId::muse_code(),
       },
       uuid: self.id.clone(),
     }
@@ -818,6 +835,11 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         .or_else(|| ext_obj.get("created_at_ms"))
         .and_then(|v| v.as_u64())
         .unwrap_or_else(now_ms);
+      let bridge = ext_obj.get("bridge").and_then(|value| serde_json::from_value(value.clone()).ok());
+      if matches!(kind, ExternalAgentKind::CodexBridge | ExternalAgentKind::MuseBridge) && bridge.is_none() {
+        dirty = true;
+        continue;
+      }
       external_agents.push(ExternalAgentRecord {
         id: ext_id,
         kind,
@@ -828,6 +850,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         command,
         args,
         workdir,
+        bridge,
         created_at_ms: ext_created,
       });
     }

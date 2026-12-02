@@ -1,3 +1,5 @@
+// Modified for DualAgent. See LICENSE and NOTICE.
+mod codex_bridge;
 mod group_transport;
 mod platform;
 mod protocol_client;
@@ -12,6 +14,10 @@ mod storage;
 mod sync_bundle;
 mod updater;
 
+use codex_bridge::{
+  codex_bridge_operation, forget_codex_bridge, pair_codex_bridge,
+  register_bridge_group_member, restore_codex_bridge,
+};
 use platform::ProxyTestResult;
 use session_manager::{
   ImportSyncBundleResponse, ManagerSnapshot, ScanQrResult, SessionManager, APP_TITLE,
@@ -43,6 +49,9 @@ async fn select_provider(
   mgr: State<'_, Arc<SessionManager>>,
   provider_id: String,
 ) -> Result<ManagerSnapshot, String> {
+  if provider_id != "muse" {
+    return Err("此入口仅支持 Muse".to_string());
+  }
   mgr.select_provider(&app, &provider_id).await
 }
 
@@ -56,6 +65,9 @@ async fn add_account(
   timezone: Option<String>,
   raw_cookies: Option<String>,
 ) -> Result<ManagerSnapshot, String> {
+  if provider_id != "muse" {
+    return Err("此入口仅支持 Muse".to_string());
+  }
   mgr
     .add_account(
       &app,
@@ -846,13 +858,12 @@ async fn send_group_message(
   group_id: String,
   content: String,
   target_members: Option<Vec<AccountKey>>,
-  auto_channels: Option<Vec<String>>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以发送群聊消息".to_string());
   }
   mgr
-    .send_group_message(&app, group_id, content, target_members, auto_channels)
+    .send_group_message(&app, group_id, content, target_members, None)
     .await
 }
 
@@ -1055,80 +1066,8 @@ async fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
   updater::open_external_url(&app, &url).await
 }
 
-#[cfg(desktop)]
-fn resolve_default_app_data_dir() -> Option<std::path::PathBuf> {
-  #[cfg(target_os = "macos")]
-  {
-    return std::env::var_os("HOME").map(|home| {
-      std::path::PathBuf::from(home)
-        .join("Library")
-        .join("Application Support")
-        .join("com.ldjx.accountmanager")
-    });
-  }
-  #[cfg(windows)]
-  {
-    return std::env::var_os("APPDATA")
-      .map(|appdata| std::path::PathBuf::from(appdata).join("com.ldjx.accountmanager"));
-  }
-  #[cfg(all(not(target_os = "macos"), not(windows)))]
-  {
-    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-      return Some(std::path::PathBuf::from(xdg).join("com.ldjx.accountmanager"));
-    }
-    std::env::var_os("HOME").map(|home| {
-      std::path::PathBuf::from(home)
-        .join(".local")
-        .join("share")
-        .join("com.ldjx.accountmanager")
-    })
-  }
-}
-
-#[cfg(desktop)]
-fn try_forward_cue_callback_from_cli() -> bool {
-  use std::io::Write;
-
-  let mut args = std::env::args().skip(1);
-  let mut callback_url: Option<String> = None;
-  while let Some(arg) = args.next() {
-    if arg == "--cue-callback" {
-      callback_url = args.next();
-      break;
-    }
-  }
-  let Some(raw_url) = callback_url else {
-    return false;
-  };
-  let Some(app_data_dir) = resolve_default_app_data_dir() else {
-    return true;
-  };
-  let Ok(port_raw) = std::fs::read_to_string(app_data_dir.join("cue-callback-port")) else {
-    return true;
-  };
-  let Ok(port) = port_raw.trim().parse::<u16>() else {
-    return true;
-  };
-  let query = url::form_urlencoded::Serializer::new(String::new())
-    .append_pair("url", &raw_url)
-    .finish();
-  if let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) {
-    let req = format!(
-      "GET /cue-callback?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
-    );
-    let _ = stream.write_all(req.as_bytes());
-    let _ = stream.flush();
-  }
-  true
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  #[cfg(desktop)]
-  if try_forward_cue_callback_from_cli() {
-    return;
-  }
-
   let builder = tauri::Builder::default();
 
   #[cfg(desktop)]
@@ -1142,6 +1081,7 @@ pub fn run() {
       let app_data_dir = app.path().app_data_dir()?;
       let session_mgr = Arc::new(SessionManager::new(app_data_dir));
       app.manage(Arc::clone(&session_mgr));
+      app.manage(codex_bridge::BridgeConnection::default());
 
       #[cfg(desktop)]
       {
@@ -1266,6 +1206,11 @@ pub fn run() {
       Ok(())
     })
     .invoke_handler(tauri::generate_handler![
+      pair_codex_bridge,
+      restore_codex_bridge,
+      register_bridge_group_member,
+      forget_codex_bridge,
+      codex_bridge_operation,
       get_manager_state,
       select_provider,
       add_account,
@@ -1275,17 +1220,7 @@ pub fn run() {
       delete_proxy_pool,
       test_proxy_pool,
       check_accounts_proxy_health,
-      copy_account_cookie,
       import_account_cookies,
-      start_cue_browser_login,
-      import_cue_token_or_cookies,
-      refresh_cue_account_status,
-      logout_cue_account,
-      cancel_cue_browser_waiting,
-      reopen_hark_browser_login,
-      cancel_hark_browser_waiting,
-      send_cue_direct_message,
-      clear_cue_direct_chat,
       set_account_lightweight_chat,
       send_direct_message,
       resolve_direct_approval,
@@ -1293,8 +1228,6 @@ pub fn run() {
       cancel_direct_message,
       retry_direct_message,
       export_chat_markdown,
-      set_protocol_capture_enabled,
-      export_protocol_capture,
       remove_account,
       reorder_accounts,
       reload_account,
@@ -1318,20 +1251,14 @@ pub fn run() {
       start_group_new_topic,
       update_group_knowledge,
       append_group_shared_context,
-      upsert_external_agent,
-      delete_external_agent,
       update_group_workflow,
       reset_group_thread_binding,
       get_site_adapters,
-      save_site_adapter_overrides,
       reset_site_adapter_overrides,
-      check_for_updates,
-      download_and_install_update,
       open_external_url,
       export_sync_bundle,
       import_sync_bundle,
       start_lan_sync_share,
-      start_relay_sync_share,
       stop_lan_sync_share,
       pull_lan_sync_share,
       scan_sync_qr_code,
