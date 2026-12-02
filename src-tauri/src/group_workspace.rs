@@ -60,24 +60,36 @@ pub struct RoleAssignment {
 /// reviewer, Codex to developer; when no Muse is present the strongest
 /// review-capable member coordinates. Pure function, unit-tested.
 pub fn recommend_roles(members: &[AgentProfile]) -> Vec<RoleAssignment> {
-    let mut out: Vec<RoleAssignment> = Vec::new();
-    let has = |a: &AgentProfile, cap: &str| a.capabilities.iter().any(|c| c == cap);
+    // Effective capabilities: members without explicit tags fall back to the
+    // provider's inferred capabilities BEFORE any role decision, so an
+    // untagged Codex account is matched as a developer, not a researcher.
+    let effective: Vec<Vec<String>> = members
+        .iter()
+        .map(|a| {
+            if a.capabilities.is_empty() {
+                infer_capabilities(&a.provider)
+            } else {
+                a.capabilities.clone()
+            }
+        })
+        .collect();
+    let has = |idx: usize, cap: &str| effective[idx].iter().any(|c| c == cap);
     let coordinator = members
         .iter()
-        .find(|a| a.provider == "muse" && has(a, "coordinate"))
-        .or_else(|| members.iter().find(|a| has(a, "coordinate")))
-        .or_else(|| members.iter().find(|a| has(a, "review")));
-    for a in members {
-        let role = if coordinator
-            .map(|c| c.account_id == a.account_id)
-            .unwrap_or(false)
-        {
+        .enumerate()
+        .find(|(i, a)| a.provider == "muse" && has(*i, "coordinate"))
+        .or_else(|| members.iter().enumerate().find(|(i, _)| has(*i, "coordinate")))
+        .or_else(|| members.iter().enumerate().find(|(i, _)| has(*i, "review")))
+        .map(|(_, a)| a.account_id.clone());
+    let mut out: Vec<RoleAssignment> = Vec::new();
+    for (i, a) in members.iter().enumerate() {
+        let role = if coordinator.as_deref() == Some(a.account_id.as_str()) {
             "coordinator"
-        } else if has(a, "development") {
+        } else if has(i, "development") {
             "developer"
-        } else if has(a, "review") {
+        } else if has(i, "review") {
             "reviewer"
-        } else if has(a, "test") {
+        } else if has(i, "test") {
             "tester"
         } else {
             "researcher"
@@ -86,11 +98,7 @@ pub fn recommend_roles(members: &[AgentProfile]) -> Vec<RoleAssignment> {
             account_id: a.account_id.clone(),
             provider: a.provider.clone(),
             role: role.to_string(),
-            capabilities: if a.capabilities.is_empty() {
-                infer_capabilities(&a.provider)
-            } else {
-                a.capabilities.clone()
-            },
+            capabilities: effective[i].clone(),
         });
     }
     out
