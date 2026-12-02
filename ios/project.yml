@@ -26,6 +26,8 @@ targets:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: DualAgent
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         NSFaceIDUsageDescription: "使用 Face ID 解锁 DualAgent"
