@@ -1,6 +1,13 @@
 // Captures the packaged app's real local manager WebView on the empty CI VM.
 // No production code enables a debug port. Never attach to provider/login pages.
 //
+// [v0.3.0 windows-proof] RETIRED as the capture driver: Stage A is root-caused
+// (see capture-windows.ps1 header) — the debugging-port environment variable
+// is not applied to Tauri/WRY WebView2 environments, so this CDP path can
+// never connect to the shipped app. capture-windows.ps1 now verifies the app
+// natively (UI Automation + PrintWindow). This file is kept for the Stage A/B
+// diagnostic history only and is no longer invoked by the capture script.
+//
 // Muse takeover fix (WebView evidence root-cause instrumentation):
 //  1. Fixed an operator-precedence bug in the target matcher: `a && b || c`
 //     evaluated as `(a && b) || c`, so the `t.type === "page"` guard did not
