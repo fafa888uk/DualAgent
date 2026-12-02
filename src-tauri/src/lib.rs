@@ -1,5 +1,10 @@
 // Modified for DualAgent. See LICENSE and NOTICE.
+mod approval;
 mod bridge_manager;
+mod build_quota;
+mod group_workspace;
+mod project_memory;
+mod scheduler;
 mod browser_manager;
 mod codex_bridge;
 mod group_transport;
@@ -17,6 +22,25 @@ mod storage;
 mod sync_bundle;
 mod updater;
 
+
+use approval::{
+  approval_decide, approval_ensure_default_policy, approval_list_audit, approval_list_policies,
+  approval_revoke_policy, approval_upsert_policy,
+};
+use build_quota::{quota_check, quota_list_pools, quota_list_usage, quota_record_usage};
+use group_workspace::{
+  agent_infer_capabilities, group_init_workspace, group_list_workspaces, group_recommend_roles,
+};
+use project_memory::{
+  memory_conflicts, memory_context_pack, memory_delete, memory_delta, memory_export_markdown,
+  memory_list, memory_list_handovers, memory_submit_handover, memory_upsert,
+};
+use scheduler::{
+  scheduler_auto_advance, scheduler_auto_assign, scheduler_clear_emergency_stop,
+  scheduler_create_task, scheduler_decompose, scheduler_emergency_stop, scheduler_get_settings,
+  scheduler_grant_context, scheduler_heartbeat, scheduler_list_tasks, scheduler_reclaim,
+  scheduler_review, scheduler_set_mode, scheduler_submit_review, scheduler_transition,
+};
 use bridge_manager::{
   bridge_local_devices, bridge_local_init, bridge_local_pairing, bridge_local_restart,
   bridge_local_revoke_device, bridge_local_start, bridge_local_status, bridge_local_stop,
@@ -1252,6 +1276,44 @@ pub fn run() {
       bridge_local_devices,
       bridge_local_revoke_device,
       set_bridge_autostart,
+      memory_upsert,
+      memory_delete,
+      memory_list,
+      memory_delta,
+      memory_conflicts,
+      memory_context_pack,
+      memory_submit_handover,
+      memory_list_handovers,
+      memory_export_markdown,
+      scheduler_create_task,
+      scheduler_decompose,
+      scheduler_list_tasks,
+      scheduler_auto_assign,
+      scheduler_grant_context,
+      scheduler_transition,
+      scheduler_heartbeat,
+      scheduler_submit_review,
+      scheduler_review,
+      scheduler_reclaim,
+      scheduler_emergency_stop,
+      scheduler_clear_emergency_stop,
+      scheduler_get_settings,
+      scheduler_set_mode,
+      scheduler_auto_advance,
+      approval_list_policies,
+      approval_upsert_policy,
+      approval_ensure_default_policy,
+      approval_revoke_policy,
+      approval_decide,
+      approval_list_audit,
+      quota_list_pools,
+      quota_check,
+      quota_record_usage,
+      quota_list_usage,
+      group_init_workspace,
+      group_list_workspaces,
+      group_recommend_roles,
+      agent_infer_capabilities,
       pair_codex_bridge,
       restore_codex_bridge,
       register_bridge_group_member,

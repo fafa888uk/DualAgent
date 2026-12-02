@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DualAgent AgentProfile + Approval v1",
+  "definitions": {
+    "agentProfile": {
+      "type": "object",
+      "required": ["accountId", "provider"],
+      "properties": {
+        "accountId": { "type": "string" },
+        "provider": { "type": "string", "examples": ["muse", "codex", "chatgpt", "claude", "gemini", "github"] },
+        "capabilities": { "type": "array", "items": { "type": "string", "enum": ["coordinate", "development", "review", "test", "build", "release", "research", "docs"] } }
+      }
+    },
+    "approvalPolicy": {
+      "type": "object",
+      "required": ["id", "projectId", "allowedOperations", "maxRisk", "enabled"],
+      "properties": {
+        "id": { "type": "string" },
+        "projectId": { "type": "string" },
+        "accountId": { "type": ["string", "null"] },
+        "allowedOperations": { "type": "array", "items": { "type": "string" } },
+        "maxRisk": { "type": "string", "enum": ["low", "medium", "high"] },
+        "enabled": { "type": "boolean" },
+        "createdAtMs": { "type": "integer" }
+      }
+    },
+    "auditRecord": {
+      "type": "object",
+      "required": ["id", "projectId", "operation", "object", "requester", "approver", "basis", "result", "atMs"],
+      "properties": {
+        "id": { "type": "string" },
+        "projectId": { "type": "string" },
+        "operation": { "type": "string" },
+        "object": { "type": "string" },
+        "requester": { "type": "string" },
+        "approver": { "type": "string" },
+        "basis": { "type": "string" },
+        "result": { "type": "string", "enum": ["approved", "manual_required", "denied"] },
+        "atMs": { "type": "integer" }
+      }
+    }
+  }
+}

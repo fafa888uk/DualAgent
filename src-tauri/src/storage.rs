@@ -1325,7 +1325,7 @@ fn store_key_path(path: &Path) -> std::path::PathBuf {
   path.with_file_name(".dualagent-store-key")
 }
 
-fn load_or_create_store_key(path: &Path) -> Result<[u8; 32], String> {
+pub(crate) fn load_or_create_store_key(path: &Path) -> Result<[u8; 32], String> {
   let key_path = store_key_path(path);
   if let Ok(raw) = fs::read_to_string(&key_path) {
     let bytes = B64_STORE

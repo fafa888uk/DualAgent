@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DualAgent HandoverReport v1",
+  "type": "object",
+  "required": ["id", "projectId", "taskId", "author", "nextOwner"],
+  "properties": {
+    "id": { "type": "string" },
+    "projectId": { "type": "string" },
+    "taskId": { "type": "string" },
+    "author": { "type": "string" },
+    "changedFiles": { "type": "array", "items": { "type": "string" } },
+    "commits": { "type": "array", "items": { "type": "string" } },
+    "pullRequests": { "type": "array", "items": { "type": "string" } },
+    "testResults": { "type": "array", "items": { "type": "string" } },
+    "pendingReviews": { "type": "array", "items": { "type": "string" } },
+    "nextOwner": { "type": "string" },
+    "notes": { "type": "string" },
+    "createdAtMs": { "type": "integer" }
+  }
+}

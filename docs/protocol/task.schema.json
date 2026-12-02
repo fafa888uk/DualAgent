@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DualAgent TaskRecord v1",
+  "type": "object",
+  "required": ["id", "projectId", "title", "requiredCapability", "acceptance", "status", "createdAtMs"],
+  "properties": {
+    "id": { "type": "string" },
+    "projectId": { "type": "string" },
+    "groupId": { "type": ["string", "null"] },
+    "title": { "type": "string" },
+    "description": { "type": "string" },
+    "requiredCapability": { "type": "string", "enum": ["coordinate", "development", "review", "test", "build", "release", "research", "docs"] },
+    "assignee": { "type": ["string", "null"] },
+    "dependsOn": { "type": "array", "items": { "type": "string" } },
+    "priority": { "type": "integer", "minimum": 0, "maximum": 255 },
+    "acceptance": { "type": "string" },
+    "status": { "type": "string", "enum": ["queued", "assigned", "running", "paused", "blocked", "review", "failed", "done", "cancelled"] },
+    "evidence": { "type": "array", "items": { "type": "string" } },
+    "nextOwner": { "type": ["string", "null"] },
+    "idempotencyKey": { "type": ["string", "null"] },
+    "leaseExpiresAtMs": { "type": ["integer", "null"] },
+    "attempts": { "type": "integer", "minimum": 0 },
+    "reviewNotes": { "type": "array", "items": { "type": "string" } },
+    "startedAtMs": { "type": ["integer", "null"] },
+    "finishedAtMs": { "type": ["integer", "null"] },
+    "createdAtMs": { "type": "integer" }
+  }
+}
