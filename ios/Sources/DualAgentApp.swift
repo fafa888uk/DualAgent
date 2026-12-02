@@ -24,19 +24,34 @@ struct DualAgentApp: App {
 
 /// Liquid Glass surface: iOS 26 glassEffect where available, Material
 /// fallback on earlier systems (deployment target iOS 17).
+///
+/// Two guards are required, not one:
+/// - Compile time: `glassEffect` only exists in the iOS 26 SDK (Xcode 26,
+///   Swift 6.2). A runtime `#available` check alone cannot save a build
+///   made with an older SDK, where the symbol does not exist at all.
+/// - Runtime: even when built with the iOS 26 SDK, devices below iOS 26
+///   must take the Material path.
 struct GlassCard<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
+#if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             content
                 .padding(14)
                 .glassEffect(.regular.tint(.indigo.opacity(0.12)), in: .rect(cornerRadius: 18))
         } else {
-            content
-                .padding(14)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+            materialSurface
         }
+#else
+        materialSurface
+#endif
+    }
+
+    private var materialSurface: some View {
+        content
+            .padding(14)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
     }
 }
 
