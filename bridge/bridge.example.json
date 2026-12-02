@@ -1,0 +1,18 @@
+{
+  "bind": "127.0.0.1:7443",
+  "certificate": "/absolute/path/to/fullchain.pem",
+  "privateKey": "/absolute/path/to/privkey.pem",
+  "state": "/absolute/path/to/private/dualagent-data",
+  "codex": "codex",
+  "muse": "muse",
+  "maxMinutes": 30,
+  "parallelLimit": 4,
+  "accounts": [
+    { "id": "main", "name": "Codex 主账号" },
+    { "id": "review", "name": "Codex 审查账号" },
+    { "id": "muse-main", "name": "Muse 开发账号", "engine": "muse" }
+  ],
+  "projects": [
+    { "id": "project", "name": "开发项目", "path": "/absolute/path/to/repository", "worktrees": true }
+  ]
+}

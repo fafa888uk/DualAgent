@@ -1,0 +1,83 @@
+.da-codex {
+  display: grid;
+  gap: .8rem;
+  padding: 1rem;
+  max-width: 68rem;
+  margin: 0 auto;
+  font-size: 1rem;
+}
+.da-codex .da-card {
+  margin-block: .75rem;
+  padding: 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 1.25rem;
+  background: var(--list-bg, Canvas);
+  background: color-mix(in srgb, var(--list-bg, Canvas) 83%, transparent);
+  backdrop-filter: blur(20px) saturate(145%);
+}
+.da-codex [hidden] { display: none !important; }
+.da-codex label { display: grid; gap: .4rem; margin: .65rem 0; }
+.da-codex input, .da-codex select, .da-codex textarea, .da-codex button {
+  min-height: 2.75rem;
+  padding: .55rem .75rem;
+  border-radius: .75rem;
+  color: inherit;
+  font: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.da-codex :focus-visible { outline: 2px solid #5f85ef; outline-offset: 2px; }
+.da-codex button { margin: .25rem .35rem .25rem 0; cursor: pointer; }
+.da-codex button:disabled { opacity: .55; cursor: default; }
+.da-codex pre {
+  max-height: 19rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: .75rem;
+  border-radius: .75rem;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.da-codex progress { display: block; width: 100%; accent-color: #5f85ef; }
+.da-codex-overlay {
+  position: fixed;
+  z-index: 80;
+  inset: 0;
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  padding: 1.25rem;
+  background: rgb(10 21 38 / 20%);
+  backdrop-filter: blur(6px);
+}
+.da-codex-modal {
+  width: min(100%, 52rem);
+  max-height: 90vh;
+  overflow: auto;
+  padding: 1rem;
+}
+.da-codex-mobile { overflow: auto; min-height: 0; }
+
+.mobile-shell .mobile-bottom-nav {
+  background: color-mix(in srgb, var(--list-bg) 80%, transparent);
+  backdrop-filter: saturate(165%) blur(22px);
+  -webkit-backdrop-filter: saturate(165%) blur(22px);
+}
+
+button.qq-section-head[data-open-codex] {
+  width: 100%;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  text-align: start;
+  justify-content: space-between;
+}
+
+:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme="dark"][data-oled] {
+  --bg: #000;
+  --list-bg: #000;
+  --card-bg: #080808;
+  --stage-bg: #000;
+  --rail-bg: #000;
+}

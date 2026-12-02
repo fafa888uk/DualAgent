@@ -1,146 +1,141 @@
 name: Build (free hosted runners)
 
-# DualAgent multi-platform build.
-# ONLY free standard GitHub-hosted runners for public repositories are used:
-# macos-latest / windows-latest / ubuntu-latest. No larger runners, no paid services.
-
+# Standard public-repository runners only. Release reuses these jobs.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
   group: build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  DUALAGENT_ARTIFACT_DIR: ${{ github.workspace }}/release-dist
 
 jobs:
   test:
-    name: Test gate (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+    name: Test gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Cache dependencies
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cache
-            ~/.npm
-            ~/.cargo/registry
-            ~/go/pkg/mod
-            ~/.swiftpm
-          key: deps-${{ runner.os }}-${{ hashFiles('**/package-lock.json', '**/Cargo.lock', '**/go.sum', '**/Package.resolved') }}
-          restore-keys: deps-${{ runner.os }}-
-      - name: Run tests (Unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          chmod +x scripts/ci/*.sh || true
-          if [ -f scripts/ci/test-unix.sh ]; then bash scripts/ci/test-unix.sh; else echo "test script not synced yet"; fi
-      - name: Run tests (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          if (Test-Path package.json) { npm test }
-          elseif (Test-Path *.sln) { dotnet test -c Release }
-          else { Write-Host "No Windows test target detected yet" }
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: bridge/go.mod
+          cache-dependency-path: bridge/go.sum
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: bash scripts/ci/test-unix.sh
 
   build:
     name: Build ${{ matrix.target }}
-    needs: test
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: iOS-unsigned-IPA
+          - target: ios
             os: macos-latest
-            platform: ios
-            component: app
-          - target: macOS-AppleSilicon
-            os: macos-latest
-            platform: macos-arm64
-            component: app
-          - target: macOS-Intel
-            os: macos-latest
-            platform: macos-x64
-            component: app
-          - target: macOS-Bridge-AppleSilicon
-            os: macos-latest
-            platform: macos-arm64
-            component: bridge
-          - target: macOS-Bridge-Intel
-            os: macos-latest
-            platform: macos-x64
-            component: bridge
-          - target: Windows-x64
+            rust: aarch64-apple-ios
+          - target: windows-x64
             os: windows-latest
-            platform: windows-x64
-            component: app
-          - target: Windows-Bridge
-            os: windows-latest
-            platform: windows-x64
-            component: bridge
-          - target: Linux-x64
+            rust: x86_64-pc-windows-msvc
+          - target: macos-universal
+            os: macos-latest
+            rust: aarch64-apple-darwin,x86_64-apple-darwin
+          - target: linux-x64
             os: ubuntu-latest
-            platform: linux-x64
-            component: app
-          - target: Linux-Bridge-x64
-            os: ubuntu-latest
-            platform: linux-x64
-            component: bridge
-          - target: Linux-Bridge-ARM64
-            os: ubuntu-latest
-            platform: linux-arm64
-            component: bridge
+            rust: x86_64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Cache dependencies
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cache
-            ~/.npm
-            ~/.cargo/registry
-            ~/go/pkg/mod
-            ~/.swiftpm
-          key: deps-${{ runner.os }}-${{ hashFiles('**/package-lock.json', '**/Cargo.lock', '**/go.sum', '**/Package.resolved') }}
-          restore-keys: deps-${{ runner.os }}-
-      - name: Build (Unix)
-        if: runner.os != 'Windows'
-        shell: bash
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - if: matrix.target == 'ios'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
         run: |
-          chmod +x scripts/ci/*.sh || true
-          bash scripts/ci/build-unix.sh "${{ matrix.platform }}" "${{ matrix.component }}"
-      - name: Build (Windows)
+          for package in xcodegen libimobiledevice cocoapods; do
+            brew list "$package" >/dev/null 2>&1 || brew install "$package"
+          done
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: npm ci
+      - name: Build and inspect native package (Unix)
+        if: runner.os != 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: bash scripts/ci/build-unix.sh "$TARGET"
+      - name: Build and inspect Windows installer and portable archive
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/ci/build-windows.ps1 -Platform "${{ matrix.platform }}" -Component "${{ matrix.component }}"
-      - name: Package Windows portable ZIP
-        if: runner.os == 'Windows' && matrix.component == 'app'
-        shell: pwsh
-        run: |
-          if (Test-Path dist) { Compress-Archive -Path dist/* -DestinationPath "DualAgent-Windows-x64-portable.zip" -Force }
-      - name: Generate SHA-256 checksums
+        run: ./scripts/ci/build-windows.ps1
+      - name: Record SHA-256
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
-          cd dist 2>/dev/null || mkdir -p dist && cd dist
-          if ls * >/dev/null 2>&1; then shasum -a 256 * > SHA256SUMS-${{ matrix.target }}.txt || sha256sum * > SHA256SUMS-${{ matrix.target }}.txt; fi
-          cat SHA256SUMS-${{ matrix.target }}.txt 2>/dev/null || true
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+          cd release-dist
+          if command -v sha256sum >/dev/null; then
+            sha256sum -- * > "SHA256SUMS-$TARGET.txt"
+          else
+            shasum -a 256 -- * > "SHA256SUMS-$TARGET.txt"
+          fi
+      - uses: actions/upload-artifact@v4
         with:
-          name: DualAgent-${{ matrix.target }}-${{ github.sha }}
-          path: |
-            dist/**
-            DualAgent-Windows-x64-portable.zip
-          if-no-files-found: warn
-          retention-days: 14
+          name: dualagent-${{ matrix.target }}
+          path: release-dist/*
+          if-no-files-found: error
+
+  bridge:
+    name: Build Bridge packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: bridge/go.mod
+          cache-dependency-path: bridge/go.sum
+      - run: bash scripts/ci/build-unix.sh bridge
+      - name: Verify packaged Bridge on Linux
+        run: |
+          cd "$DUALAGENT_ARTIFACT_DIR"
+          for archive in ./*.zip; do unzip -tq "$archive"; done
+          work="$(mktemp -d)"
+          unzip -q dualagent-bridge-linux-amd64.zip -d "$work"
+          "$work/dualagent-bridge-linux-amd64/dualagent-bridge" version
+          sha256sum -- *.zip > SHA256SUMS-bridge.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dualagent-bridge
+          path: release-dist/*
+          if-no-files-found: error

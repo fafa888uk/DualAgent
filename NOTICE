@@ -1,0 +1,13 @@
+DualAgent
+
+Derived from 叠号 (Multi-Agent Account Manager), Copyright 2026 ldjx7.
+Upstream: https://github.com/ldjx7/multi-agent-account-manager
+Upstream source revision: 2ac9d69c52696531b1746222221673b42408486c
+Upstream source archive SHA-256:
+24c87eb1101864b073f5afde28ee255c1b5d5afc6834c3b389db48c173156334
+
+DualAgent changes the application identity, account entry points, sync
+payloads and build workflow. It adds the Codex control panel and Bridge.
+Modified JSON files are package.json, package-lock.json,
+src-tauri/tauri.conf.json, and src-tauri/capabilities/manager.json.
+The original Apache-2.0 licensing and copyright notice are in LICENSE.
