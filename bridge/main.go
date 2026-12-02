@@ -264,6 +264,7 @@ func (s *bridge) serve() error {
 	mux.HandleFunc("POST /v1/jobs", s.startJob)
 	mux.HandleFunc("GET /v1/jobs/{id}", s.getJob)
 	mux.HandleFunc("POST /v1/jobs/{id}/cancel", s.cancelJob)
+	s.registerProtocolRoutes(mux)
 	secured := http.NewServeMux()
 	secured.HandleFunc("POST /v1/pair", s.exchangePairing)
 	secured.Handle("/", s.authenticate(mux))

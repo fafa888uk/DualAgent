@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DualAgent MemoryEntry v1",
+  "type": "object",
+  "required": ["id", "projectId", "kind", "title", "body", "author", "seq", "version", "updatedAtMs"],
+  "properties": {
+    "id": { "type": "string" },
+    "projectId": { "type": "string" },
+    "kind": { "type": "string", "enum": ["goal", "requirement", "version", "architecture", "repo_structure", "branch_pr", "task_done", "task_active", "task_todo", "known_error", "attempted_fix", "test_result", "build_result", "review", "next_step", "knowledge", "handover", "note"] },
+    "title": { "type": "string" },
+    "body": { "type": "string" },
+    "tags": { "type": "array", "items": { "type": "string" } },
+    "author": { "type": "string" },
+    "sourceTaskId": { "type": ["string", "null"] },
+    "seq": { "type": "integer", "minimum": 0 },
+    "version": { "type": "integer", "minimum": 0 },
+    "updatedAtMs": { "type": "integer" },
+    "deleted": { "type": "boolean" },
+    "sensitive": { "type": "boolean" },
+    "conflicted": { "type": "boolean" }
+  }
+}
