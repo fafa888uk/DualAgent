@@ -123,6 +123,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/ci/build-windows.ps1
+      - name: Smoke test Windows portable build
+        if: matrix.target == 'windows-x64'
+        shell: pwsh
+        run: ./scripts/ci/smoke-windows.ps1
       - name: Record SHA-256
         shell: bash
         env:

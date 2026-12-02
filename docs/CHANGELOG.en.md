@@ -1,3 +1,14 @@
+## 0.2.2-beta.1 (2026-12-02)
+
+- Critical fix: form parameters were lost in the Tools Center and Platform Center. run() entered the busy state and paint() rebuilt the panel with a "working…" placeholder, destroying the inputs before the action read them — browser choice, custom Chrome path, WebView fallback toggle, Bridge LAN IP, pairing device label, per-account diagnostics target, plus work mode, group repo/path, memory entries and the master-task title were all read as empty. A form snapshot mechanism now captures all input values before each rebuild, restores them afterwards, and value reads fall back to the snapshot; inputs also survive the error dialog.
+- Fix: Bridge pairing no longer hard-codes allowAccountLogin to false. The pairing card has an explicit "allow this device to add accounts and start official authorization" checkbox (off by default) whose state is passed through to the Bridge device record, with the granted scope spelled out (add Codex accounts, official authorization, register projects, run tasks).
+- New: when the local Bridge is already running, the Bridge page shows the local connection address directly and offers one-click copy of the pairing string — no manual connection-string assembly on Windows. TLS certificate verification is not relaxed.
+- Fix: local CLI detection is strict now. A PATH filename hit alone could misidentify the Claude desktop app as the Muse CLI; detection now requires both the filename and a --version output marker (with a 3-second timeout so GUI programs cannot hang detection), and supports DUALAGENT_CODEX_CLI / DUALAGENT_CLAUDE_CLI manual path overrides.
+- Fix: Bridge status recognises instances started outside the app (e.g. login auto-start). Without a runtime.json record it probes the configured bind address and reports running, so pressing Start no longer spawns a duplicate that fails on the occupied port; Stop still only targets the PID recorded by this app.
+- New: Bridge status returns the saved LAN IP and the auto-detected LAN IP; the init form pre-fills the detected value and stays editable.
+- New CI gate: scripts/ci/check-frontend-calls.py audits every frontend invoke call (including literal call sites of the callCommand dynamic dispatcher); a called-but-unregistered command fails the test gate, registered-but-uncalled commands only warn.
+- New: scripts/ci/smoke-windows.ps1 portable-build smoke script (extract, launch, liveness assertion, stop by PID only) for the Windows CI job (the build.yml wiring patch must be applied via the web UI).
+
 ## 0.2.1-beta.1 (2026-12-02)
 
 - Critical fix: broken Tauri ACL chain. lib.rs registered 131 commands but build.rs AppManifest declared only 55 and the capability granted only 55, so 76 commands were rejected by the ACL at runtime (including save_browser_settings and the browser, Bridge, memory, scheduler, approval, quota, group, update and proxy-pool commands). All 131 are now declared and granted.
