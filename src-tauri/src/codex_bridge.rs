@@ -4,6 +4,7 @@ use crate::session_manager::{ManagerSnapshot, SessionManager};
 use crate::storage::BridgeGroupMember;
 use serde_json::Value;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{State, Webview};
@@ -17,10 +18,12 @@ const BRIDGE_CREDENTIAL: &str = "io.github.fafa888uk.dualagent.bridge";
 struct Connection {
   origin: Url,
   token: String,
+  certificate_fingerprint: Option<Vec<u8>>,
   http: Client,
 }
 
-const BRIDGE_UNREACHABLE: &str = "无法连接 Bridge。请检查网络和 TLS 证书。";
+const BRIDGE_UNREACHABLE: &str = "无法到达 Bridge 地址，请确认手机与电脑在同一网络且 Bridge 已启动";
+const BRIDGE_TLS_FAILED: &str = "Bridge 证书验证失败，证书可能已变更，请重新扫码配对";
 const BRIDGE_RESPONSE_INTERRUPTED: &str = "Bridge 响应中断";
 
 #[derive(Default)]
@@ -36,6 +39,152 @@ impl BridgeConnection {
     let restored = Connection::from_pairing(&saved)?;
     *connection = Some(restored.clone());
     Ok(restored)
+  }
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+  match byte {
+    b'0'..=b'9' => Some(byte - b'0'),
+    b'a'..=b'f' => Some(byte - b'a' + 10),
+    b'A'..=b'F' => Some(byte - b'A' + 10),
+    _ => None,
+  }
+}
+
+fn parse_certificate_fingerprint(value: &str) -> Result<Vec<u8>, String> {
+  let bytes = value.as_bytes();
+  if bytes.len() != 64 {
+    return Err("无效的 Bridge 证书指纹".to_string());
+  }
+  let mut fingerprint = Vec::with_capacity(32);
+  for pair in bytes.chunks_exact(2) {
+    let high = hex_value(pair[0]).ok_or("无效的 Bridge 证书指纹")?;
+    let low = hex_value(pair[1]).ok_or("无效的 Bridge 证书指纹")?;
+    fingerprint.push((high << 4) | low);
+  }
+  Ok(fingerprint)
+}
+
+fn certificate_fingerprint_matches(certificate_der: &[u8], expected: &[u8]) -> bool {
+  if expected.len() != 32 {
+    return false;
+  }
+  let actual = Sha256::digest(certificate_der);
+  let mut difference = 0u8;
+  for (actual_byte, expected_byte) in actual.iter().zip(expected.iter()) {
+    difference |= actual_byte ^ expected_byte;
+  }
+  difference == 0
+}
+
+#[derive(Debug)]
+struct PinnedBridgeCertificateVerifier {
+  expected_host: String,
+  expected_fingerprint: Vec<u8>,
+  supported_algorithms: rustls::crypto::WebPkiSupportedAlgorithms,
+}
+
+impl rustls::client::danger::ServerCertVerifier for PinnedBridgeCertificateVerifier {
+  fn verify_server_cert(
+    &self,
+    end_entity: &rustls::pki_types::CertificateDer<'_>,
+    _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+    server_name: &rustls::pki_types::ServerName<'_>,
+    _ocsp_response: &[u8],
+    _now: rustls::pki_types::UnixTime,
+  ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+    // This verifier is constructed only for one Connection. That Connection
+    // disables proxies and redirects and derives every request URL from the
+    // paired origin; rustls additionally reports the actual TLS server name
+    // here. Both the name and the leaf certificate fingerprint must match.
+    if !server_name.as_str().eq_ignore_ascii_case(&self.expected_host)
+      || !certificate_fingerprint_matches(end_entity.as_ref(), &self.expected_fingerprint)
+    {
+      return Err(rustls::Error::InvalidCertificate(
+        rustls::CertificateError::UnknownIssuer,
+      ));
+    }
+    Ok(rustls::client::danger::ServerCertVerified::assertion())
+  }
+
+  fn verify_tls12_signature(
+    &self,
+    message: &[u8],
+    cert: &rustls::pki_types::CertificateDer<'_>,
+    dss: &rustls::DigitallySignedStruct,
+  ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+    rustls::crypto::verify_tls12_signature(message, cert, dss, &self.supported_algorithms)
+  }
+
+  fn verify_tls13_signature(
+    &self,
+    message: &[u8],
+    cert: &rustls::pki_types::CertificateDer<'_>,
+    dss: &rustls::DigitallySignedStruct,
+  ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+    rustls::crypto::verify_tls13_signature(message, cert, dss, &self.supported_algorithms)
+  }
+
+  fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+    self.supported_algorithms.supported_schemes()
+  }
+}
+
+fn build_http_client(origin: &Url, fingerprint: Option<&[u8]>) -> Result<Client, String> {
+  let mut builder = Client::builder()
+    .no_proxy()
+    .redirect(reqwest::redirect::Policy::none())
+    .connect_timeout(Duration::from_secs(5))
+    .timeout(Duration::from_secs(25));
+  if let Some(fingerprint) = fingerprint {
+    let expected_host = origin
+      .host_str()
+      .ok_or("无效的 Bridge 地址")?
+      .to_string();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let supported_algorithms = provider.signature_verification_algorithms;
+    let verifier = PinnedBridgeCertificateVerifier {
+      expected_host,
+      expected_fingerprint: fingerprint.to_vec(),
+      supported_algorithms,
+    };
+    let mut tls = rustls::ClientConfig::builder_with_provider(provider)
+      .with_safe_default_protocol_versions()
+      .map_err(|_| "无法启动安全连接")?
+      .dangerous()
+      .with_custom_certificate_verifier(Arc::new(verifier))
+      .with_no_client_auth();
+    tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    builder = builder.tls_backend_preconfigured(tls);
+  }
+  builder.build().map_err(|_| "无法启动安全连接".to_string())
+}
+
+fn error_chain(error: &reqwest::Error) -> String {
+  let mut text = format!("{error} {error:?}");
+  let mut source: Option<&(dyn std::error::Error + 'static)> =
+    Some(error as &(dyn std::error::Error + 'static));
+  for _ in 0..8 {
+    let Some(current) = source else { break };
+    let Some(next) = current.source() else { break };
+    text.push(' ');
+    text.push_str(&next.to_string());
+    text.push(' ');
+    text.push_str(&format!("{next:?}"));
+    source = Some(next);
+  }
+  text.to_ascii_lowercase()
+}
+
+fn classify_bridge_request_error(error: &reqwest::Error) -> String {
+  let chain = error_chain(error);
+  if ["certificate", "cert", "rustls", "tls", "ssl", "handshake"]
+    .iter()
+    .any(|marker| chain.contains(marker))
+  {
+    BRIDGE_TLS_FAILED.to_string()
+  } else {
+    BRIDGE_UNREACHABLE.to_string()
   }
 }
 
@@ -63,11 +212,19 @@ impl Connection {
     if token.len() != 43 || !safe_id(token) {
       return Err("无效的设备认证信息".to_string());
     }
-    let pairs: Vec<_> = pairing.query_pairs().collect();
-    if pairs.len() != 1 || pairs[0].0 != "url" {
-      return Err("设备连接串缺少地址".to_string());
+    let mut origin_value = None;
+    let mut certificate_fingerprint = None;
+    for (key, value) in pairing.query_pairs() {
+      match key.as_ref() {
+        "url" if origin_value.is_none() => origin_value = Some(value.into_owned()),
+        "fp" if certificate_fingerprint.is_none() => {
+          certificate_fingerprint = Some(parse_certificate_fingerprint(&value)?);
+        }
+        _ => return Err("无效的设备连接串".to_string()),
+      }
     }
-    let origin = Url::parse(&pairs[0].1).map_err(|_| "无效的 Bridge 地址")?;
+    let origin_value = origin_value.ok_or("设备连接串缺少地址")?;
+    let origin = Url::parse(&origin_value).map_err(|_| "无效的 Bridge 地址")?;
     if origin.scheme() != "https"
       || origin.host_str().is_none()
       || origin.path() != "/"
@@ -78,14 +235,13 @@ impl Connection {
     {
       return Err("Bridge 必须使用无路径的 HTTPS 地址".to_string());
     }
-    let http = Client::builder()
-      .no_proxy()
-      .redirect(reqwest::redirect::Policy::none())
-      .connect_timeout(Duration::from_secs(5))
-      .timeout(Duration::from_secs(25))
-      .build()
-      .map_err(|_| "无法启动安全连接".to_string())?;
-    Ok(Self { origin, token: token.to_string(), http })
+    let http = build_http_client(&origin, certificate_fingerprint.as_deref())?;
+    Ok(Self {
+      origin,
+      token: token.to_string(),
+      certificate_fingerprint,
+      http,
+    })
   }
 
   async fn request(
@@ -104,7 +260,10 @@ impl Connection {
     if let Some(body) = body {
       request = request.json(&body);
     }
-    let mut response = request.send().await.map_err(|_| BRIDGE_UNREACHABLE)?;
+    let mut response = request
+      .send()
+      .await
+      .map_err(|error| classify_bridge_request_error(&error))?;
     let status = response.status();
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| BRIDGE_RESPONSE_INTERRUPTED)? {
@@ -358,5 +517,87 @@ pub async fn execute_group_turn<F: FnMut(String)>(
       }
       status => return Err(failure.unwrap_or_else(|| format!("开发任务状态 {}", status.unwrap_or("unknown")))),
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  const TOKEN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const FP: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
+  fn pairing(query: &str) -> String {
+    format!("dualagent://bridge?{query}#{TOKEN}")
+  }
+
+  #[test]
+  fn pairing_without_fingerprint_keeps_legacy_path() {
+    let connection = Connection::from_pairing(&pairing(
+      "url=https%3A%2F%2F192.168.3.6%3A50959",
+    ))
+    .unwrap();
+    assert_eq!(connection.origin.as_str(), "https://192.168.3.6:50959/");
+    assert_eq!(connection.token, TOKEN);
+    assert_eq!(connection.certificate_fingerprint, None);
+  }
+
+  #[test]
+  fn pairing_with_fingerprint_saves_pin_for_restore() {
+    let value = pairing(&format!(
+      "fp={FP}&url=https%3A%2F%2F192.168.3.6%3A50959"
+    ));
+    let connection = Connection::from_pairing(&value).unwrap();
+    let expected: Vec<u8> = (0u8..32).collect();
+    assert_eq!(connection.certificate_fingerprint.as_deref(), Some(expected.as_slice()));
+
+    // pair_codex_bridge stores the full pairing URL after replacing only its
+    // fragment with the long-lived token, so restoring it must parse the
+    // same query and rebuild the same pinned client.
+    let mut stored = Url::parse(&value).unwrap();
+    stored.set_fragment(Some(TOKEN));
+    let restored = Connection::from_pairing(stored.as_str()).unwrap();
+    assert_eq!(restored.certificate_fingerprint, connection.certificate_fingerprint);
+    assert_eq!(restored.origin, connection.origin);
+  }
+
+  #[test]
+  fn pairing_rejects_unknown_duplicate_and_malformed_fingerprints() {
+    assert!(Connection::from_pairing(&pairing(
+      "url=https%3A%2F%2F192.168.3.6%3A50959&unexpected=1"
+    ))
+    .is_err());
+    assert!(Connection::from_pairing(&pairing(&format!(
+      "url=https%3A%2F%2F192.168.3.6%3A50959&fp={FP}&fp={FP}"
+    )))
+    .is_err());
+    assert!(Connection::from_pairing(&pairing(
+      "url=https%3A%2F%2F192.168.3.6%3A50959&fp=xyz"
+    ))
+    .is_err());
+  }
+
+  #[test]
+  fn fingerprint_parser_accepts_uppercase_hex() {
+    let parsed = parse_certificate_fingerprint(&FP.to_ascii_uppercase()).unwrap();
+    assert_eq!(parsed, (0u8..32).collect::<Vec<_>>());
+  }
+
+  #[test]
+  fn fingerprint_comparison_uses_leaf_der_sha256() {
+    let certificate = b"test leaf certificate der";
+    let expected = Sha256::digest(certificate).to_vec();
+    assert!(certificate_fingerprint_matches(certificate, &expected));
+    let mut wrong = expected.clone();
+    wrong[31] ^= 1;
+    assert!(!certificate_fingerprint_matches(certificate, &wrong));
+    assert!(!certificate_fingerprint_matches(certificate, &expected[..31]));
+  }
+
+  #[test]
+  fn split_error_messages_are_distinct() {
+    assert_ne!(BRIDGE_UNREACHABLE, BRIDGE_TLS_FAILED);
+    assert!(!BRIDGE_UNREACHABLE.contains("TLS"));
+    assert!(BRIDGE_TLS_FAILED.contains("证书"));
   }
 }
