@@ -1,8 +1,13 @@
 name: Build (free hosted runners)
 
-# DualAgent multi-platform build.
-# ONLY free standard GitHub-hosted runners for public repositories are used:
+# DualAgent build pipeline, tailored to the real project stacks:
+#   - Tauri desktop app (src-tauri/ + Node frontend)
+#   - Rust crates (Cargo.toml, incl. src-tauri and any bridge crate)
+#   - Go Bridge service (go.mod in bridge/ server/ or root) - cross-built for 5 platforms
+#   - Native iOS app (Xcode project) or Tauri iOS (src-tauri/gen/apple)
+# ONLY free standard GitHub-hosted runners for public repositories:
 # macos-latest / windows-latest / ubuntu-latest. No larger runners, no paid services.
+# If the free runners are unavailable, jobs wait / are re-run; nothing switches to paid capacity.
 
 on:
   push:
@@ -10,6 +15,7 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -19,8 +25,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  detect:
+    name: Detect project structure
+    runs-on: ubuntu-latest
+    outputs:
+      tauri: ${{ steps.scan.outputs.tauri }}
+      cargo: ${{ steps.scan.outputs.cargo }}
+      go: ${{ steps.scan.outputs.go }}
+      ios: ${{ steps.scan.outputs.ios }}
+      node: ${{ steps.scan.outputs.node }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: scan
+        shell: bash
+        run: |
+          tauri=false; [ -f src-tauri/tauri.conf.json ] || [ -f src-tauri/Cargo.toml ] && tauri=true
+          cargo=false; find . -maxdepth 3 -name Cargo.toml -not -path './node_modules/*' | grep -q . && cargo=true
+          go=false; find . -maxdepth 3 -name go.mod -not -path './vendor/*' | grep -q . && go=true
+          ios=false
+          find . -maxdepth 4 \( -name '*.xcodeproj' -o -name '*.xcworkspace' \) -not -path '*/Pods/*' -not -path './node_modules/*' | grep -q . && ios=true
+          [ -d src-tauri/gen/apple ] && ios=true
+          node=false; [ -f package.json ] && node=true
+          {
+            echo "tauri=$tauri"; echo "cargo=$cargo"; echo "go=$go"; echo "ios=$ios"; echo "node=$node"
+          } >> "$GITHUB_OUTPUT"
+          echo "Detected: tauri=$tauri cargo=$cargo go=$go ios=$ios node=$node" | tee structure-report.txt
+          find . -maxdepth 3 \( -name 'tauri.conf.json' -o -name 'Cargo.toml' -o -name 'go.mod' -o -name 'package.json' -o -name '*.xcodeproj' \) -not -path './node_modules/*' >> structure-report.txt || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: structure-report
+          path: structure-report.txt
+          if-no-files-found: warn
+
   test:
     name: Test gate (${{ matrix.os }})
+    needs: detect
     strategy:
       fail-fast: false
       matrix:
@@ -28,13 +67,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        if: needs.detect.outputs.go == 'true' && runner.os != 'Windows'
+        with: { go-version: stable, cache: true }
+      - uses: dtolnay/rust-toolchain@stable
+        if: needs.detect.outputs.cargo == 'true' && runner.os != 'Windows'
       - name: Cache dependencies
         uses: actions/cache@v4
         with:
           path: |
-            ~/.cache
             ~/.npm
             ~/.cargo/registry
+            ~/.cargo/git
             ~/go/pkg/mod
             ~/.swiftpm
           key: deps-${{ runner.os }}-${{ hashFiles('**/package-lock.json', '**/Cargo.lock', '**/go.sum', '**/Package.resolved') }}
@@ -44,103 +88,207 @@ jobs:
         shell: bash
         run: |
           chmod +x scripts/ci/*.sh || true
-          if [ -f scripts/ci/test-unix.sh ]; then bash scripts/ci/test-unix.sh; else echo "test script not synced yet"; fi
+          bash scripts/ci/test-unix.sh
       - name: Run tests (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          if (Test-Path package.json) { npm test }
-          elseif (Test-Path *.sln) { dotnet test -c Release }
-          else { Write-Host "No Windows test target detected yet" }
+          $failed = $false
+          Get-ChildItem -Recurse -Depth 3 -Filter go.mod | ForEach-Object { Push-Location $_.Directory; go test ./...; if ($LASTEXITCODE) { $failed = $true }; Pop-Location }
+          Get-ChildItem -Recurse -Depth 3 -Filter Cargo.toml | ForEach-Object { Push-Location $_.Directory; cargo test; if ($LASTEXITCODE) { $failed = $true }; Pop-Location }
+          if (Test-Path package.json) { npm test; if ($LASTEXITCODE) { $failed = $true } }
+          if ($failed) { exit 1 }
 
-  build:
-    name: Build ${{ matrix.target }}
-    needs: test
+  tauri-desktop:
+    name: Tauri desktop (${{ matrix.name }})
+    needs: [detect, test]
+    if: needs.detect.outputs.tauri == 'true'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: iOS-unsigned-IPA
-            os: macos-latest
-            platform: ios
-            component: app
-          - target: macOS-AppleSilicon
-            os: macos-latest
-            platform: macos-arm64
-            component: app
-          - target: macOS-Intel
-            os: macos-latest
-            platform: macos-x64
-            component: app
-          - target: macOS-Bridge-AppleSilicon
-            os: macos-latest
-            platform: macos-arm64
-            component: bridge
-          - target: macOS-Bridge-Intel
-            os: macos-latest
-            platform: macos-x64
-            component: bridge
-          - target: Windows-x64
-            os: windows-latest
-            platform: windows-x64
-            component: app
-          - target: Windows-Bridge
-            os: windows-latest
-            platform: windows-x64
-            component: bridge
-          - target: Linux-x64
-            os: ubuntu-latest
-            platform: linux-x64
-            component: app
-          - target: Linux-Bridge-x64
-            os: ubuntu-latest
-            platform: linux-x64
-            component: bridge
-          - target: Linux-Bridge-ARM64
-            os: ubuntu-latest
-            platform: linux-arm64
-            component: bridge
+          - { name: Windows-x64,        os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { name: macOS-AppleSilicon, os: macos-latest,   target: aarch64-apple-darwin }
+          - { name: macOS-Intel,        os: macos-latest,   target: x86_64-apple-darwin }
+          - { name: Linux-x64,          os: ubuntu-latest,  target: x86_64-unknown-linux-gnu }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Cache dependencies
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Cache Rust / npm
         uses: actions/cache@v4
         with:
           path: |
-            ~/.cache
-            ~/.npm
             ~/.cargo/registry
-            ~/go/pkg/mod
-            ~/.swiftpm
-          key: deps-${{ runner.os }}-${{ hashFiles('**/package-lock.json', '**/Cargo.lock', '**/go.sum', '**/Package.resolved') }}
-          restore-keys: deps-${{ runner.os }}-
-      - name: Build (Unix)
-        if: runner.os != 'Windows'
+            ~/.cargo/git
+            src-tauri/target
+            ~/.npm
+          key: tauri-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock', '**/package-lock.json') }}
+          restore-keys: tauri-${{ matrix.target }}-
+      - name: Install Linux Tauri dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+      - name: Install frontend dependencies
         shell: bash
         run: |
-          chmod +x scripts/ci/*.sh || true
-          bash scripts/ci/build-unix.sh "${{ matrix.platform }}" "${{ matrix.component }}"
-      - name: Build (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/ci/build-windows.ps1 -Platform "${{ matrix.platform }}" -Component "${{ matrix.component }}"
-      - name: Package Windows portable ZIP
-        if: runner.os == 'Windows' && matrix.component == 'app'
-        shell: pwsh
+          if [ -f package-lock.json ]; then npm ci; elif [ -f yarn.lock ]; then yarn install --frozen-lockfile; elif [ -f pnpm-lock.yaml ]; then npx pnpm install --frozen-lockfile; else npm install; fi
+      - name: Build Tauri app
+        shell: bash
+        env: { APPIMAGE_EXTRACT_AND_RUN: "1" }
         run: |
-          if (Test-Path dist) { Compress-Archive -Path dist/* -DestinationPath "DualAgent-Windows-x64-portable.zip" -Force }
-      - name: Generate SHA-256 checksums
+          if grep -q '"tauri"[[:space:]]*:' package.json; then npm run tauri -- build --target ${{ matrix.target }}; else npx tauri build --target ${{ matrix.target }}; fi
+      - name: Collect bundles + portable binary
         shell: bash
         run: |
-          cd dist 2>/dev/null || mkdir -p dist && cd dist
-          if ls * >/dev/null 2>&1; then shasum -a 256 * > SHA256SUMS-${{ matrix.target }}.txt || sha256sum * > SHA256SUMS-${{ matrix.target }}.txt; fi
-          cat SHA256SUMS-${{ matrix.target }}.txt 2>/dev/null || true
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+          mkdir -p dist
+          B="src-tauri/target/${{ matrix.target }}/release/bundle"
+          find "$B" -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) -exec cp {} dist/ \; 2>/dev/null || true
+          find src-tauri/target/${{ matrix.target }}/release -maxdepth 1 -type f \( -name '*.exe' -o -name 'dualagent*' -o -name 'DualAgent*' \) ! -name '*.d' -exec cp {} dist/ \; 2>/dev/null || true
+          ls -la dist || true
+      - name: SHA-256
+        shell: bash
+        run: |
+          cd dist && (shasum -a 256 * > SHA256SUMS-${{ matrix.name }}.txt 2>/dev/null || sha256sum * > SHA256SUMS-${{ matrix.name }}.txt) ; cat SHA256SUMS-*.txt || true
+      - uses: actions/upload-artifact@v4
         with:
-          name: DualAgent-${{ matrix.target }}-${{ github.sha }}
-          path: |
-            dist/**
-            DualAgent-Windows-x64-portable.zip
+          name: DualAgent-Tauri-${{ matrix.name }}
+          path: dist/**
+          if-no-files-found: warn
+          retention-days: 14
+
+  ios:
+    name: iOS unsigned IPA
+    needs: [detect, test]
+    if: needs.detect.outputs.ios == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        if: needs.detect.outputs.tauri == 'true'
+        with: { node-version: 20, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+        if: needs.detect.outputs.tauri == 'true'
+        with:
+          targets: aarch64-apple-ios
+      - name: Build IPA (Tauri iOS or native Xcode)
+        shell: bash
+        run: |
+          mkdir -p dist build/Payload
+          if [ -d src-tauri/gen/apple ]; then
+            if [ -f package-lock.json ]; then npm ci; else npm install; fi
+            (npm run tauri -- ios build 2>/dev/null || npx tauri ios build) || true
+            find src-tauri/gen/apple -name '*.ipa' -exec cp {} dist/DualAgent-iOS-unsigned.ipa \; 2>/dev/null || true
+          fi
+          if [ ! -f dist/DualAgent-iOS-unsigned.ipa ]; then
+            WS=$(find . -maxdepth 4 -name '*.xcworkspace' -not -path '*/Pods/*' -not -path './node_modules/*' | head -1)
+            PRJ=$(find . -maxdepth 4 -name '*.xcodeproj' -not -path '*/Pods/*' -not -path './node_modules/*' | head -1)
+            if [ -n "$WS" ]; then T=(-workspace "$WS"); elif [ -n "$PRJ" ]; then T=(-project "$PRJ"); else echo "No iOS project found"; exit 0; fi
+            SCHEME=$(xcodebuild "${T[@]}" -list 2>/dev/null | awk '/Schemes:/{f=1;next} f&&NF{print $1;exit}')
+            echo "iOS scheme: $SCHEME"
+            xcodebuild "${T[@]}" -scheme "$SCHEME" -configuration Release -sdk iphoneos -derivedDataPath build/DD CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+            APP=$(find build/DD/Build/Products -maxdepth 2 -name '*.app' -type d | head -1)
+            cp -R "$APP" build/Payload/
+            (cd build && zip -qry "$GITHUB_WORKSPACE/dist/DualAgent-iOS-unsigned.ipa" Payload)
+          fi
+          ls -la dist
+      - name: SHA-256
+        shell: bash
+        run: cd dist && shasum -a 256 * > SHA256SUMS-iOS.txt && cat SHA256SUMS-iOS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DualAgent-iOS-unsigned
+          path: dist/**
+          if-no-files-found: warn
+          retention-days: 14
+
+  bridge-go:
+    name: Go Bridge (5 platforms, cross-build)
+    needs: [detect, test]
+    if: needs.detect.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: stable, cache: true }
+      - name: Cross-build Bridge for 5 platforms
+        shell: bash
+        run: |
+          mkdir -p dist
+          while IFS= read -r gomod; do
+            dir=$(dirname "$gomod"); name=$(basename "$dir"); [ "$name" = "." ] || [ -z "$name" ] && name="bridge"
+            for t in "windows amd64" "linux amd64" "linux arm64" "darwin arm64" "darwin amd64"; do
+              set -- $t; os=$1; arch=$2; ext=""; [ "$os" = windows ] && ext=".exe"
+              out="dist/DualAgent-Bridge-${name}-${os}-${arch}${ext}"
+              echo "Building $out"
+              (cd "$dir" && CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w" -o "$GITHUB_WORKSPACE/$out" .) || exit 1
+            done
+          done < <(find . -maxdepth 3 -name go.mod -not -path './vendor/*' -not -path './node_modules/*')
+          ls -la dist
+      - name: SHA-256
+        shell: bash
+        run: cd dist && sha256sum * > SHA256SUMS-Bridge-Go.txt && cat SHA256SUMS-Bridge-Go.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DualAgent-Bridge-Go-5platforms
+          path: dist/**
+          if-no-files-found: warn
+          retention-days: 14
+
+  bridge-rust:
+    name: Rust Bridge (${{ matrix.name }})
+    needs: [detect, test]
+    if: needs.detect.outputs.cargo == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows-x64,   os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { name: Linux-x64,     os: ubuntu-latest,  target: x86_64-unknown-linux-gnu }
+          - { name: Linux-ARM64,   os: ubuntu-latest,  target: aarch64-unknown-linux-gnu }
+          - { name: macOS-AppleSilicon, os: macos-latest, target: aarch64-apple-darwin }
+          - { name: macOS-Intel,   os: macos-latest,   target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: ARM64 Linux linker
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+      - name: Build bridge crate (or standalone cargo project)
+        shell: bash
+        run: |
+          mkdir -p dist
+          BRIDGE_MANIFEST=""
+          for c in bridge/Cargo.toml server/Cargo.toml crates/bridge/Cargo.toml bridge-server/Cargo.toml; do [ -f "$c" ] && BRIDGE_MANIFEST="$c" && break; done
+          if [ -n "$BRIDGE_MANIFEST" ]; then
+            cargo build --release --target ${{ matrix.target }} --manifest-path "$BRIDGE_MANIFEST"
+            SRC="$(dirname "$BRIDGE_MANIFEST")/target/${{ matrix.target }}/release"
+          elif [ -f Cargo.toml ] && [ ! -f src-tauri/Cargo.toml ]; then
+            cargo build --release --target ${{ matrix.target }}
+            SRC="target/${{ matrix.target }}/release"
+          else
+            echo "No standalone Rust bridge crate found (Tauri crate is built by the tauri-desktop job)."; exit 0
+          fi
+          find "$SRC" -maxdepth 1 -type f \( -name '*bridge*' -o -name 'dualagent*' -o -name 'DualAgent*' \) ! -name '*.d' -exec cp {} dist/ \; || true
+          ls -la dist || true
+      - name: SHA-256
+        shell: bash
+        run: |
+          cd dist 2>/dev/null || exit 0
+          (shasum -a 256 * > SHA256SUMS-Bridge-Rust-${{ matrix.name }}.txt 2>/dev/null || sha256sum * > SHA256SUMS-Bridge-Rust-${{ matrix.name }}.txt) || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DualAgent-Bridge-Rust-${{ matrix.name }}
+          path: dist/**
           if-no-files-found: warn
           retention-days: 14
