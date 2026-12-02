@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pair-codex-bridge"
+description = "Enables the pair_codex_bridge command without any pre-configured scope."
+commands.allow = ["pair_codex_bridge"]
+
+[[permission]]
+identifier = "deny-pair-codex-bridge"
+description = "Denies the pair_codex_bridge command without any pre-configured scope."
+commands.deny = ["pair_codex_bridge"]

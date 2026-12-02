@@ -1,90 +1,87 @@
 name: Release (free hosted runners)
 
-# Tag-driven release: v1.0.0 = Latest, v1.0.0-beta.1 = Pre-release.
-# Reuses build.yml (detect -> test gate -> Tauri / iOS / Go Bridge x5 / Rust Bridge).
-# Tests failing in build.yml blocks this release. Free standard hosted runners only.
-
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag, e.g. v1.0.0 or v1.0.0-beta.1"
+        description: "Existing release tag. Run this workflow from the same tag."
         required: true
-      prerelease:
-        description: "Publish as pre-release"
-        type: boolean
-        default: false
-
-permissions:
-  contents: write
+        type: string
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-jobs:
-  build:
-    name: Build all platforms
-    uses: ./.github/workflows/build.yml
-    permissions:
-      contents: read
+permissions:
+  contents: read
 
-  publish:
-    name: Publish GitHub Release
-    needs: build
+jobs:
+  validate-tag:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-      - name: Download all build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: release-assets
-      - name: Prepare release assets
-        shell: bash
+          persist-credentials: false
+      - name: Require matching bundle version and acceptance for stable tags
         env:
-          TAG: ${{ inputs.tag || github.ref_name }}
+          REQUESTED_TAG: ${{ inputs.tag }}
         run: |
-          chmod +x scripts/ci/*.sh || true
-          mkdir -p publish
-          find release-assets -type f ! -name 'structure-report.txt' ! -name 'detection-*' -exec cp {} publish/ \; 2>/dev/null || true
-          {
-            echo "project=DualAgent"
-            echo "tag=$TAG"
-            echo "commit=${GITHUB_SHA}"
-            echo "workflow=${GITHUB_WORKFLOW}"
-            echo "run_id=${GITHUB_RUN_ID}"
-            echo "run_url=https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-            echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            echo "runners=free standard GitHub-hosted (macos-latest/windows-latest/ubuntu-latest)"
-          } > publish/BUILD-PROVENANCE.txt
-          bash scripts/ci/release-notes.sh "$TAG" publish/RELEASE-NOTES.md || true
-          bash scripts/ci/collect-licenses.sh publish/LICENSES.md || true
-          cp publish/RELEASE-NOTES.md RELEASE-NOTES.md || true
-          cd publish && sha256sum * > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt
-          ls -la
-      - name: Decide pre-release
-        id: kind
-        shell: bash
-        env:
-          TAG: ${{ inputs.tag || github.ref_name }}
-          INPUT_PRE: ${{ inputs.prerelease }}
-        run: |
-          if [ "$INPUT_PRE" = "true" ] || echo "$TAG" | grep -Eq -- '-(alpha|beta|rc|pre|test)'; then
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"; echo "make_latest=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"; echo "make_latest=true" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          [[ "$GITHUB_REF_TYPE" == tag ]]
+          [[ -z "$REQUESTED_TAG" || "$REQUESTED_TAG" == "$GITHUB_REF_NAME" ]]
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc|pre|test)\.[0-9]+)?$ ]]; then
+            echo "Unsupported tag: $GITHUB_REF_NAME" >&2
+            exit 1
           fi
-      - name: Create / update GitHub Release
-        uses: softprops/action-gh-release@v2
+          version="$(jq -er .version src-tauri/tauri.conf.json)"
+          [[ "$version" == "${GITHUB_REF_NAME#v}" || "$GITHUB_REF_NAME" == "v$version-"* ]]
+          if [[ "$GITHUB_REF_NAME" != *-* ]]; then
+            python3 scripts/check-release-acceptance.py
+          fi
+
+  build:
+    needs: validate-tag
+    uses: ./.github/workflows/build.yml
+
+  publish:
+    name: Publish verified GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
         with:
-          tag_name: ${{ inputs.tag || github.ref_name }}
-          name: DualAgent ${{ inputs.tag || github.ref_name }}
-          body_path: RELEASE-NOTES.md
-          prerelease: ${{ steps.kind.outputs.prerelease }}
-          make_latest: ${{ steps.kind.outputs.make_latest }}
-          files: publish/*
-          fail_on_unmatched_files: false
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dualagent-*
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
+      - name: Verify, checksum and publish required assets
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release"
+          for asset in dualagent-ios-unsigned.ipa dualagent-windows-x64-setup.exe \
+            dualagent-windows-x64-portable.zip dualagent-macos-universal.dmg dualagent-linux-amd64.deb \
+            dualagent-bridge-linux-amd64.zip dualagent-bridge-linux-arm64.zip \
+            dualagent-bridge-darwin-amd64.zip dualagent-bridge-darwin-arm64.zip \
+            dualagent-bridge-windows-amd64.zip; do
+            test -s "$out/$asset"
+          done
+          cp LICENSE NOTICE DEPENDENCIES.md docs/BRIDGE.md docs/INSTALL.md docs/ACCEPTANCE.md "$out/"
+          cp docs/screenshots/dualagent-linux-*.png "$out/"
+          bash scripts/ci/collect-licenses.sh "$out/LICENSES.md"
+          bash scripts/ci/release-notes.sh "$GITHUB_REF_NAME" "$out/RELEASE-NOTES.md"
+          cat docs/CHANGELOG.zh-CN.md docs/CHANGELOG.en.md >> "$out/RELEASE-NOTES.md"
+          printf 'Commit %s\nBuild %s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$out/BUILD-PROVENANCE.txt"
+          (cd "$out" && sha256sum -- * > SHA256SUMS.txt)
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease --latest=false); fi
+          gh release create "$GITHUB_REF_NAME" "$out"/* --verify-tag \
+            --title "DualAgent $GITHUB_REF_NAME" --notes-file "$out/RELEASE-NOTES.md" "${flags[@]}"

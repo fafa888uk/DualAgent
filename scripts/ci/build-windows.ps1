@@ -1,65 +1,31 @@
-# DualAgent CI build script (Windows) - free GitHub-hosted runners only.
-# Detects the project stack actually present and builds it. Never fabricates artifacts.
-param(
-  [string]$Platform = "windows-x64",   # windows-x64
-  [string]$Component = "app"           # app | bridge
-)
-$ErrorActionPreference = "Continue"
-$Dist = Join-Path $env:GITHUB_WORKSPACE "dist"
-if (-not $env:GITHUB_WORKSPACE) { $Dist = Join-Path $PWD "dist" }
-New-Item -ItemType Directory -Force -Path $Dist | Out-Null
-$Report = Join-Path $Dist "detection-$Platform-$Component.txt"
-"platform=$Platform component=$Component`ndate=$([DateTime]::UtcNow.ToString('s'))Z`ncommit=$env:GITHUB_SHA" | Out-File $Report -Encoding utf8
-Get-ChildItem | Out-String | Add-Content $Report
+# Build and verify the DualAgent Windows client on a standard hosted runner.
+$ErrorActionPreference = 'Stop'
+$root = Resolve-Path (Join-Path $PSScriptRoot '../..')
+Set-Location $root
+$output = if ($env:DUALAGENT_ARTIFACT_DIR) { $env:DUALAGENT_ARTIFACT_DIR } else { Join-Path $root 'release-dist' }
+New-Item -ItemType Directory -Force -Path $output | Out-Null
 
-$built = $false
+npm.cmd run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --ci
+if ($LASTEXITCODE -ne 0) { throw 'Tauri Windows build failed' }
 
-# .NET solution / project
-$sln = Get-ChildItem -Recurse -Depth 2 -Filter *.sln | Select-Object -First 1
-$csproj = Get-ChildItem -Recurse -Depth 3 -Filter *.csproj | Select-Object -First 1
-if (-not $built -and ($sln -or $csproj)) {
-  "dotnet project detected" | Add-Content $Report
-  $target = if ($sln) { $sln.FullName } else { $csproj.FullName }
-  dotnet publish $target -c Release -r win-x64 --self-contained false -o $Dist
-  if ($LASTEXITCODE -ne 0) { exit 1 }
-  $built = $true
+$target = Join-Path $root 'src-tauri/target/x86_64-pc-windows-msvc/release'
+$installers = @(Get-ChildItem (Join-Path $target 'bundle/nsis') -Filter '*-setup.exe' -File)
+if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)" }
+$executable = Join-Path $target 'multi-agent-account-manager.exe'
+if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { throw 'The client executable is missing' }
+
+$reader = [IO.BinaryReader]::new([IO.File]::OpenRead($executable))
+try {
+  if ($reader.ReadUInt16() -ne 0x5A4D) { throw 'The client has no DOS executable header' }
+  $reader.BaseStream.Position = 0x3c
+  $offset = $reader.ReadUInt32()
+  $reader.BaseStream.Position = $offset
+  if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) {
+    throw 'The client is not an x64 Windows PE executable'
+  }
+} finally {
+  $reader.Dispose()
 }
 
-# Go
-if (-not $built -and (Test-Path go.mod)) {
-  "Go module detected" | Add-Content $Report
-  $env:GOOS = "windows"; $env:GOARCH = "amd64"; $env:CGO_ENABLED = "0"
-  go build -trimpath -ldflags "-s -w" -o (Join-Path $Dist "DualAgent-$Component-$Platform.exe") .
-  if ($LASTEXITCODE -ne 0) { exit 1 }
-  $built = $true
-}
-
-# Rust
-if (-not $built -and (Test-Path Cargo.toml)) {
-  "Rust crate detected" | Add-Content $Report
-  cargo build --release
-  if ($LASTEXITCODE -ne 0) { exit 1 }
-  Copy-Item "target/release/*.exe" $Dist -ErrorAction SilentlyContinue
-  $built = $true
-}
-
-# Node
-if (-not $built -and (Test-Path package.json)) {
-  "Node project detected" | Add-Content $Report
-  if (Test-Path package-lock.json) { npm ci } else { npm install }
-  npm run build --if-present
-  if ($LASTEXITCODE -ne 0) { exit 1 }
-  $built = $true
-}
-
-# MSBuild (native / Inno Setup installer script present -> build installer if iscc available)
-$iss = Get-ChildItem -Recurse -Depth 3 -Filter *.iss | Select-Object -First 1
-if ($iss -and (Get-Command iscc -ErrorAction SilentlyContinue)) {
-  "Inno Setup script detected: $($iss.FullName)" | Add-Content $Report
-  iscc $iss.FullName
-}
-
-if (-not $built) {
-  "NO_BUILDABLE_TARGET: no dotnet/Go/Rust/Node target detected for $Platform/$Component yet. Expected before Codex source sync; no artifact fabricated." | Add-Content $Report
-}
-exit 0
+Copy-Item -LiteralPath $installers[0].FullName -Destination (Join-Path $output 'dualagent-windows-x64-setup.exe')
+Compress-Archive -LiteralPath @($executable, 'LICENSE', 'NOTICE', 'docs/INSTALL.md') -DestinationPath (Join-Path $output 'dualagent-windows-x64-portable.zip') -Force
