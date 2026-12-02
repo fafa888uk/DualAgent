@@ -1,0 +1,55 @@
+name: Verify existing desktop packages (#31, no rebuild)
+on:
+  push:
+    branches: ['codex/ui-proof31']
+permissions:
+  contents: read
+  actions: read
+env:
+  PACKAGE_SHA: 46ff3dba085ad65e48803d4bc2f57c587eb0a075
+  SOURCE_RUN: '46903471818'
+jobs:
+  macos-packaged:
+    if: contains(github.event.head_commit.message, '[verify-macos]')
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Verify provenance and obtain existing DMG
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" --jq .head_sha)" == "$PACKAGE_SHA" ]]
+          gh run download "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" --name dualagent-macos-universal --dir package
+          cd package; shasum -a 256 -c SHA256SUMS-macos-universal.txt
+      - name: Launch original packaged app and inspect its own native window
+        run: bash scripts/ui/capture-macos31.sh package/dualagent-macos-universal.dmg
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: ui31-macos-native, path: ui-evidence/, retention-days: 14, if-no-files-found: ignore}
+  windows-packaged:
+    if: contains(github.event.head_commit.message, '[verify-windows]')
+    runs-on: windows-latest
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Verify provenance and obtain existing Windows package
+        env: {GH_TOKEN: "${{ github.token }}"}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $source=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:SOURCE_RUN" --jq .head_sha
+          if($LASTEXITCODE -ne 0 -or $source -ne $env:PACKAGE_SHA){throw 'Wrong product commit'}
+          gh run download $env:SOURCE_RUN --repo $env:GITHUB_REPOSITORY --name dualagent-windows-x64 --dir package
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          $transport='package/dualagent-windows-x64-portable.zip'
+          $expected=Get-Content package/SHA256SUMS-windows-x64.txt | Where-Object {$_ -match 'dualagent-windows-x64-portable\.zip$'}
+          if(!$expected -or (Get-FileHash $transport).Hash -ine ($expected.Trim() -split '\s+')[0]){throw 'Portable SHA256 mismatch'}
+      - name: Diagnose and capture the packaged manager (real IPC and document required)
+        shell: pwsh
+        run: ./scripts/ui/capture-windows.ps1 -Archive (Resolve-Path package/dualagent-windows-x64-portable.zip).Path -Label after
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: ui31-windows-native, path: ui-evidence/, retention-days: 14, if-no-files-found: ignore}
