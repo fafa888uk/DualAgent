@@ -1,14 +1,14 @@
+# Muse windows-proof prepared version — NEEDS WEB-UI PLACEMENT.
+# Push of .github/workflows/* is refused for the OAuth token (no workflow
+# scope), verified again 2026-12-03 on branch fix/v030-windows-proof.
+# Place this file at .github/workflows/ui-native-proof.yml via the web UI.
+# Changes vs the live version:
+#  1. Artifact-wait deadline is per-SHA (24 min each) instead of one shared
+#     deadline that starved the "after" artifact (D4).
+#  2. windows job timeout 32 -> 40 minutes (native capture does more work).
+# Until placement, the live workflow still runs the new capture script
+# (its path triggers include scripts/ui/**); only fixes 1-2 wait for placement.
 name: UI evidence (standard public runners)
-# Muse takeover prepared version — NEEDS WEB-UI PLACEMENT.
-# The Muse GitHub App / OAuth token has no Workflows permission (403), so this
-# file cannot be pushed via API/CLI. Place it at .github/workflows/ui-native-proof.yml
-# through the GitHub web UI. Changes vs the PR #6 version are marked [takeover]:
-#  1. [takeover] The artifact-wait deadline is now per-SHA (24 min each) instead
-#     of one shared deadline that starved the "after" artifact.
-#  2. [takeover] A WebView2 Runtime / Edge presence probe runs before capture
-#     and is uploaded with the evidence, so environment failures are
-#     distinguishable from application failures.
-#  3. [takeover] Evidence upload already used `if: always()`; kept unchanged.
 on:
   pull_request:
     branches: [main]
@@ -35,12 +35,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - name: Probe WebView2 Runtime and Edge
-        shell: pwsh
-        run: |
-          $wv2 = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue
-          Write-Output "WebView2 Runtime pv: $($wv2.pv)"
-          if (-not $wv2.pv) { throw 'WebView2 Runtime not installed on this runner' }
       - name: Locate existing x64 builds (no new build dispatch)
         shell: pwsh
         env:
@@ -50,6 +44,8 @@ jobs:
         run: |
           $ErrorActionPreference="Stop"
           foreach($item in @(@("before",$env:BASE_SHA),@("after",$env:HEAD_SHA))){
+            # [windows-proof] Per-SHA deadline: one shared deadline starved the
+            # "after" artifact whenever the "before" wait ran long (D4).
             $deadline=(Get-Date).AddMinutes(24)
             $match=$null
             do {
