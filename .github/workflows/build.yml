@@ -1,0 +1,146 @@
+name: Build (free hosted runners)
+
+# DualAgent multi-platform build.
+# ONLY free standard GitHub-hosted runners for public repositories are used:
+# macos-latest / windows-latest / ubuntu-latest. No larger runners, no paid services.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test gate (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache
+            ~/.npm
+            ~/.cargo/registry
+            ~/go/pkg/mod
+            ~/.swiftpm
+          key: deps-${{ runner.os }}-${{ hashFiles('**/package-lock.json', '**/Cargo.lock', '**/go.sum', '**/Package.resolved') }}
+          restore-keys: deps-${{ runner.os }}-
+      - name: Run tests (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          chmod +x scripts/ci/*.sh || true
+          if [ -f scripts/ci/test-unix.sh ]; then bash scripts/ci/test-unix.sh; else echo "test script not synced yet"; fi
+      - name: Run tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (Test-Path package.json) { npm test }
+          elseif (Test-Path *.sln) { dotnet test -c Release }
+          else { Write-Host "No Windows test target detected yet" }
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: iOS-unsigned-IPA
+            os: macos-latest
+            platform: ios
+            component: app
+          - target: macOS-AppleSilicon
+            os: macos-latest
+            platform: macos-arm64
+            component: app
+          - target: macOS-Intel
+            os: macos-latest
+            platform: macos-x64
+            component: app
+          - target: macOS-Bridge-AppleSilicon
+            os: macos-latest
+            platform: macos-arm64
+            component: bridge
+          - target: macOS-Bridge-Intel
+            os: macos-latest
+            platform: macos-x64
+            component: bridge
+          - target: Windows-x64
+            os: windows-latest
+            platform: windows-x64
+            component: app
+          - target: Windows-Bridge
+            os: windows-latest
+            platform: windows-x64
+            component: bridge
+          - target: Linux-x64
+            os: ubuntu-latest
+            platform: linux-x64
+            component: app
+          - target: Linux-Bridge-x64
+            os: ubuntu-latest
+            platform: linux-x64
+            component: bridge
+          - target: Linux-Bridge-ARM64
+            os: ubuntu-latest
+            platform: linux-arm64
+            component: bridge
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache
+            ~/.npm
+            ~/.cargo/registry
+            ~/go/pkg/mod
+            ~/.swiftpm
+          key: deps-${{ runner.os }}-${{ hashFiles('**/package-lock.json', '**/Cargo.lock', '**/go.sum', '**/Package.resolved') }}
+          restore-keys: deps-${{ runner.os }}-
+      - name: Build (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          chmod +x scripts/ci/*.sh || true
+          bash scripts/ci/build-unix.sh "${{ matrix.platform }}" "${{ matrix.component }}"
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/ci/build-windows.ps1 -Platform "${{ matrix.platform }}" -Component "${{ matrix.component }}"
+      - name: Package Windows portable ZIP
+        if: runner.os == 'Windows' && matrix.component == 'app'
+        shell: pwsh
+        run: |
+          if (Test-Path dist) { Compress-Archive -Path dist/* -DestinationPath "DualAgent-Windows-x64-portable.zip" -Force }
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          cd dist 2>/dev/null || mkdir -p dist && cd dist
+          if ls * >/dev/null 2>&1; then shasum -a 256 * > SHA256SUMS-${{ matrix.target }}.txt || sha256sum * > SHA256SUMS-${{ matrix.target }}.txt; fi
+          cat SHA256SUMS-${{ matrix.target }}.txt 2>/dev/null || true
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DualAgent-${{ matrix.target }}-${{ github.sha }}
+          path: |
+            dist/**
+            DualAgent-Windows-x64-portable.zip
+          if-no-files-found: warn
+          retention-days: 14
