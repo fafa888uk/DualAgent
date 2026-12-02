@@ -10,9 +10,10 @@
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib` | Linux 42 项测试通过，覆盖上游的 Muse 消息解析、账号管理、代理、群聊与加密同步，以及新增 Codex 群成员持久化。 |
 | `go test -race ./...`、`go vet ./...` | 通过。覆盖账号新增权限、官方设备授权消息的协议测试、两个真实 Git Worktree 的文件隔离、加密队列重载及依赖调度、TLS、配对过期和撤销。授权测试使用本地协议测试进程。 |
 | 官方 Codex App Server | 以没有登录的独立目录创建临时本地线程，官方服务确认了预设的 `dualagent_bridge` 工作区权限配置。 |
-| `scripts/smoke-bridge.py` | 通过。启动 Linux Bridge、官方 Codex 和 Muse Code CLI，验证真实 TLS 下的访问控制、一次性二维码兑换、三套空账号目录各自隔离、两种引擎的未授权任务失败、设备撤销以及审计中无配对或设备令牌。 |
+| `scripts/smoke-bridge.py --device-auth-preflight` | 通过。以官方 Codex 和 Muse Code CLI 验证 TLS 访问控制、一次性二维码、独立账号目录、两种引擎拒绝未授权任务、设备撤销。Bridge 从 OpenAI 取得真实设备授权入口和设备码，轮询和审计未出现该设备码。测试在官方网页身份验证前结束。 |
 | Bridge 打包 | Linux amd64/arm64、Windows amd64、macOS Intel/Apple Silicon 的压缩包已构建并通过 ZIP 完整性检查。Linux amd64 包内二进制实际启动。 |
-| GitHub Actions | `actionlint` 检查通过。正式发布检查在缺少验收记录时返回失败。GitHub 返回 HTTP 403，集成无创建 `fafa888uk/DualAgent` 的权限，本轮未在 GitHub 启动 runner。 |
+| GitHub Actions | `actionlint` 检查通过。正式发布检查在缺少真实账号和真机验收记录时返回失败。构建、测试及原生包记录见 [GitHub Actions](https://github.com/fafa888uk/DualAgent/actions) 和发布包内的 `BUILD-PROVENANCE.txt`。 |
+| 源码和 Git 历史 | Gitleaks v8.24.3 对工作树及已同步的全部 Git 提交扫描为零发现。 |
 | LilaShift 基线 | 创建独立 GitHub 分支。6 项本地化测试通过，未产生双 Agent 任务提交。[验收分支记录](LILASHIFT.md) |
 | Linux 客户端 | 已构建并打开原生 Tauri 客户端，在隔离显示环境中检查 Muse 首页和 Bridge 配对面板。[Muse 首页](screenshots/dualagent-linux-muse.png) · [Bridge 面板](screenshots/dualagent-linux-bridge.png) |
 
@@ -21,7 +22,7 @@
 | 编号 | 要求 | 状态 |
 | --- | --- | --- |
 | 1 | 两个 Muse 账号独立登录 | 待真实账号测试 |
-| 2 | 两个 Codex 账号独立授权 | 已验证两套隔离目录和未登录拒绝行为，待真实账号授权 |
+| 2 | 两个 Codex 账号独立授权 | 已验证两套隔离目录、未登录拒绝行为和官方设备授权入口，待两个真实账号完成授权 |
 | 3 | 账号之间的会话隔离 | Bridge 测试验证跨账号恢复被拒，待两种服务的真实会话验证 |
 | 4 | 真实额度和接口限制 | 已接入官方 Codex 额度查询及缺失状态，保留上游 Muse 查询。待验证真实套餐、额度及重置时间 |
 | 5 | iPhone 远程操作 Codex | Bridge TLS 协议已测试，待 iPhone 真机与真实 Codex 任务 |
@@ -43,4 +44,4 @@
 - **客户端体验**。当前玻璃效果为可降级的 CSS 材质。原生 Liquid Glass、触觉反馈、灵动岛、原生动态字号、任务依赖图、交付中心和全部账户额度总表尚未完成。
 - **清理与构建**。界面和 IPC 移除了其他服务入口。部分上游兼容实现仍在源码中。iOS、Windows 和 macOS 客户端安装包、目标平台截图、正式 Release 待对应 runner 和实机验收。
 
-真实授权须由账号所有者在官方网页或 Muse 登录界面完成。iPhone 自签与 Windows 实机验收需要相应设备。发布需要空仓库及 GitHub 对源码和 Actions 的写权限。
+真实授权须由账号所有者在官方网页或 Muse 登录界面完成。iPhone 自签与 Windows 实机验收需要相应设备。

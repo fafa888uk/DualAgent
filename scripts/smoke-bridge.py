@@ -1,11 +1,11 @@
 """Exercise Bridge over TLS with a real Codex CLI and empty account homes."""
 
+import argparse
 import json
 import os
 import socket
 import ssl
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 
-def smoke(bridge, codex, folder, muse=None):
+def smoke(bridge, codex, folder, muse=None, device_auth=False):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -72,7 +72,10 @@ def smoke(bridge, codex, folder, muse=None):
         print("PASS verified TLS and unauthenticated request rejection")
 
         qr = folder / "pair.png"
-        code = urlsplit(local("device-add", "-label", "smoke-test", "-origin", origin, "-qr", qr).strip()).fragment
+        enrollment_arguments = ["-label", "smoke-test", "-origin", origin, "-qr", qr]
+        if device_auth:
+            enrollment_arguments.append("-allow-account-login")
+        code = urlsplit(local("device-add", *enrollment_arguments).strip()).fragment
         assert qr.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
         status, paired = api("/v1/pair", code, "POST", b"")
         assert status == 200 and len(paired["info"]["accounts"]) == len(accounts)
@@ -125,12 +128,23 @@ def smoke(bridge, codex, folder, muse=None):
             assert (homes / "muse-test").is_dir()
             print("PASS official Muse Code rejects the unauthenticated run on a separate local profile")
 
+        user_code = None
+        if device_auth:
+            login_path = "/v1/accounts/second/login"
+            status, result = api(login_path, token, "POST", b"")
+            assert status == 200 and result.get("state") == "awaiting", f"Official device authorization failed ({status})"
+            assert result.get("verificationUrl") == "https://auth.openai.com/codex/device"
+            user_code = result.get("userCode")
+            assert user_code and user_code not in json.dumps(api(login_path, token)[1])
+            print("PASS official ChatGPT device authorization opened and polling did not expose the code")
+
         device = local("device-list").split()[0]
         local("device-revoke", "-device", device)
         assert api("/v1/info", token)[0] == 401
         for item in state.rglob("*.ndjson"):
             text = item.read_text()
             assert token not in text and code not in text
+            assert user_code is None or user_code not in text
         print("PASS device revocation and no pairing secrets in the audit file")
     finally:
         process.terminate()
@@ -138,9 +152,13 @@ def smoke(bridge, codex, folder, muse=None):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4):
-        raise SystemExit("Usage: smoke-bridge.py BRIDGE_EXECUTABLE CODEX_EXECUTABLE [MUSE_EXECUTABLE]")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bridge", type=Path)
+    parser.add_argument("codex", type=Path)
+    parser.add_argument("muse", type=Path, nargs="?")
+    parser.add_argument("--device-auth-preflight", action="store_true", help="request one actual device code without signing in")
+    args = parser.parse_args()
     os.umask(0o077)
-    args = [str(Path(item).resolve()) for item in sys.argv[1:]]
     with tempfile.TemporaryDirectory(prefix="dualagent-smoke-") as work:
-        smoke(args[0], args[1], Path(work), args[2] if len(args) == 3 else None)
+        smoke(str(args.bridge.resolve()), str(args.codex.resolve()), Path(work),
+              str(args.muse.resolve()) if args.muse else None, args.device_auth_preflight)

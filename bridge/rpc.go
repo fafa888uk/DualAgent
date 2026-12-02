@@ -49,7 +49,7 @@ func codexCommand(ctx context.Context, executable, home, cwd string, args ...str
 			"TMP", "TEMP", "TMPDIR", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT",
 			"USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES",
 			"XDG_DATA_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
-			"SSL_CERT_FILE", "SSL_CERT_DIR":
+			"SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY":
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
@@ -62,6 +62,7 @@ func launch(ctx context.Context, executable, home, cwd string, events func(wire)
 	cmd := codexCommand(lifetime, executable, home, cwd, "app-server",
 		"-c", "cli_auth_credentials_store=\"keyring\"", "-c", "forced_login_method=\"chatgpt\"",
 		"-c", "allow_login_shell=false", "-c", "web_search=\"disabled\"",
+		"-c", `shell_environment_policy.exclude=["HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY","http_proxy","https_proxy","all_proxy","no_proxy"]`,
 		"-c", "approval_policy=\"never\"",
 		"-c", "default_permissions=\""+workspaceProfile+"\"",
 		"-c", "permissions."+workspaceProfile+"={extends=\":workspace\", filesystem={\":root\"=\"deny\", \":minimal\"=\"read\", \":tmpdir\"=\"deny\", \":slash_tmp\"=\"deny\", \":workspace_roots\"={\".env\"=\"deny\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\"}}, network={enabled=false}}")

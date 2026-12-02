@@ -17,7 +17,7 @@ func museCommand(ctx context.Context, executable, home, cwd string, args ...stri
 	for _, item := range cmd.Env {
 		name, _, _ := strings.Cut(item, "=")
 		switch strings.ToUpper(name) {
-		case "CODEX_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA":
+		case "CODEX_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY":
 			continue
 		}
 		environment = append(environment, item)
