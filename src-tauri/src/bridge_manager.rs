@@ -38,6 +38,10 @@ pub struct BridgeLocalStatus {
     pub bind: Option<String>,
     pub pid: Option<u32>,
     pub auto_start: bool,
+    /// 已保存的局域网 IP 设置（供界面回填）。
+    pub lan_ip: Option<String>,
+    /// 自动检测到的本机局域网 IP（供界面预填，用户可手动修改）。
+    pub detected_lan_ip: Option<String>,
     pub log_tail: String,
     pub error: Option<String>,
 }
@@ -153,20 +157,125 @@ fn which(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn detect_cli(names: &[&str]) -> Option<String> {
+fn which_all(name: &str) -> Vec<PathBuf> {
+    let finder = if cfg!(target_os = "windows") {
+        "where"
+    } else {
+        "which"
+    };
+    let Ok(out) = Command::new(finder).arg(name).output() else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// 运行候选程序的 --version 并合并 stdout/stderr，带超时。
+/// 桌面 GUI 程序（如 Claude 桌面版）收到 --version 可能直接打开窗口挂起，
+/// 超时必须强制结束，不能让检测卡住界面。
+fn run_version_output(path: &Path) -> Option<String> {
+    let is_script = path
+        .extension()
+        .map(|e| {
+            let e = e.to_string_lossy().to_ascii_lowercase();
+            e == "cmd" || e == "bat"
+        })
+        .unwrap_or(false);
+    let mut cmd = if is_script && cfg!(target_os = "windows") {
+        // Windows 下 .cmd/.bat 不能被 CreateProcess 直接执行，需经 cmd /C。
+        let mut c = Command::new("cmd");
+        c.arg("/C").arg(path).arg("--version");
+        c
+    } else {
+        let mut c = Command::new(path);
+        c.arg("--version");
+        c
+    };
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let start = std::time::Instant::now();
+    let timeout = Duration::from_secs(3);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                let out = child.wait_with_output().ok()?;
+                let mut text = String::from_utf8_lossy(&out.stdout).to_string();
+                text.push_str(&String::from_utf8_lossy(&out.stderr));
+                return Some(text);
+            }
+            Ok(None) => {
+                if start.elapsed() > timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+/// 严格校验候选确实是目标 CLI，而不是同名程序：
+/// 文件名必须以工具名开头，且 --version 输出必须包含工具标识
+/// （Codex CLI 输出含 “codex”，Muse 输出含 “Muse”）。
+/// 仅装了 Claude 桌面版时，其 Claude.exe 的 --version 不会输出
+/// “Muse”，因此不会被误识别为 Muse CLI。
+fn verify_cli(path: &Path, marker: &str) -> bool {
+    let file_ok = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase().starts_with(marker))
+        .unwrap_or(false);
+    if !file_ok {
+        return false;
+    }
+    match run_version_output(path) {
+        Some(out) => out.to_ascii_lowercase().contains(marker),
+        None => false,
+    }
+}
+
+fn detect_cli(names: &[&str], marker: &str) -> Option<String> {
     for name in names {
-        if let Some(p) = which(name) {
-            return Some(p.to_string_lossy().to_string());
+        for p in which_all(name) {
+            if verify_cli(&p, marker) {
+                return Some(p.to_string_lossy().to_string());
+            }
         }
     }
     None
 }
 
+/// 手动路径覆盖：用户显式设置的环境变量优先于自动检测
+/// （DUALAGENT_CODEX_CLI / DUALAGENT_CLAUDE_CLI）。显式指定的路径由
+/// 用户负责，不再做 --version 校验；文件不存在时回退到自动检测。
+fn env_cli_override(var: &str) -> Option<String> {
+    let raw = std::env::var(var).ok()?;
+    let p = PathBuf::from(raw.trim());
+    if p.is_file() {
+        Some(p.to_string_lossy().to_string())
+    } else {
+        None
+    }
+}
+
 #[tauri::command]
 pub async fn detect_local_clis() -> Result<CliDetection, String> {
     Ok(CliDetection {
-        codex: detect_cli(&["codex", "codex.cmd", "codex.exe"]),
-        Muse: detect_cli(&["Muse", "claude.cmd", "claude.exe"]),
+        codex: env_cli_override("DUALAGENT_CODEX_CLI")
+            .or_else(|| detect_cli(&["codex", "codex.cmd", "codex.exe"], "codex")),
+        Muse: env_cli_override("DUALAGENT_CLAUDE_CLI")
+            .or_else(|| detect_cli(&["Muse", "claude.cmd", "claude.exe"], "Muse")),
     })
 }
 
@@ -241,21 +350,35 @@ pub async fn bridge_local_status(app: AppHandle) -> Result<BridgeLocalStatus, St
         _ => (false, None),
     };
     let bind = read_bind(&app);
+    let probe = |b: &str| {
+        TcpStream::connect_timeout(
+            &b.parse()
+                .unwrap_or_else(|_| std::net::SocketAddr::from(([127, 0, 0, 1], 7443))),
+            Duration::from_millis(400),
+        )
+        .is_ok()
+    };
     // Cross-check with a real TCP probe when we think it is running.
-    let running = if running {
+    let mut running = if running {
         if let Some(b) = &bind {
-            TcpStream::connect_timeout(
-                &b.parse()
-                    .unwrap_or_else(|_| std::net::SocketAddr::from(([127, 0, 0, 1], 7443))),
-                Duration::from_millis(400),
-            )
-            .is_ok()
+            probe(b)
         } else {
             true
         }
     } else {
         false
     };
+    // 本应用之外拉起的实例（如登录自启的 Bridge）没有 runtime.json 记录，
+    // 也要识别为已运行：否则再次点“启动”会重复拉起并因端口占用报错。
+    // 这类实例 pid 未知，保持 None，停止操作不会误杀它。
+    if !running {
+        if let Some(b) = &bind {
+            if probe(b) {
+                running = true;
+            }
+        }
+    }
+    let settings = load_settings(&app);
     Ok(BridgeLocalStatus {
         installed: binary.is_some(),
         binary_path: binary.map(|p| p.to_string_lossy().to_string()),
@@ -263,7 +386,9 @@ pub async fn bridge_local_status(app: AppHandle) -> Result<BridgeLocalStatus, St
         running,
         bind,
         pid,
-        auto_start: load_settings(&app).auto_start,
+        auto_start: settings.auto_start,
+        lan_ip: settings.lan_ip,
+        detected_lan_ip: crate::sync_bundle::detect_lan_ipv4().map(|ip| ip.to_string()),
         log_tail: log_tail(&app),
         error: None,
     })
@@ -637,6 +762,15 @@ mod tests {
     fn civil_date_known_values() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(19723), (2024, 1, 1));
+    }
+
+    #[test]
+    fn verify_cli_rejects_missing_and_mismatched_files() {
+        // 不存在的路径必须校验失败，不能被误报为已检测到 CLI。
+        assert!(!verify_cli(Path::new("/nonexistent/claude"), "Muse"));
+        assert!(!verify_cli(Path::new("/nonexistent/codex"), "codex"));
+        // 文件名与目标工具不一致时直接拒绝（如把 codex 程序当作 Muse）。
+        assert!(!verify_cli(Path::new("/nonexistent/codex"), "Muse"));
     }
 
     #[test]

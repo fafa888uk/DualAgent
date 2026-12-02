@@ -45,6 +45,52 @@ let activeTab: TabId = "guide";
 let cache: AnyRecord = {};
 let busy = false;
 
+// 表单快照：paint() 用 innerHTML 重建界面、busy 时以「处理中…」替换 body，
+// 都会销毁输入框。若动作在重建后才读取表单值，用户输入就会丢失。因此在
+// 每次重建前把所有带 id 的输入控件值快照到这里，重建后回填；读取表单值
+// 时元素不存在则回退到快照。
+const formSnap: Record<string, { value?: string; checked?: boolean }> = {};
+
+function snapshotForm(): void {
+  if (!container) return;
+  container
+    .querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      "input[id], select[id], textarea[id]"
+    )
+    .forEach((node) => {
+      if (node instanceof HTMLInputElement && (node.type === "checkbox" || node.type === "radio")) {
+        formSnap[node.id] = { checked: node.checked };
+      } else {
+        formSnap[node.id] = { value: node.value };
+      }
+    });
+}
+
+function restoreForm(): void {
+  if (!container) return;
+  container
+    .querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      "input[id], select[id], textarea[id]"
+    )
+    .forEach((node) => {
+      const snap = formSnap[node.id];
+      if (!snap) return;
+      if (node instanceof HTMLInputElement && (node.type === "checkbox" || node.type === "radio")) {
+        if (typeof snap.checked === "boolean") node.checked = snap.checked;
+      } else if (typeof snap.value === "string") {
+        node.value = snap.value;
+      }
+    });
+}
+
+function snapValue(selector: string): string | undefined {
+  return formSnap[selector.replace(/^#/, "")]?.value;
+}
+
+function snapChecked(selector: string): boolean | undefined {
+  return formSnap[selector.replace(/^#/, "")]?.checked;
+}
+
 function ensureContainer(): HTMLDivElement {
   if (container) return container;
   const style = document.createElement("style");
@@ -205,11 +251,12 @@ function renderBridge(): string {
         程序：${b?.binaryPath ? esc(b.binaryPath) : '<span class="tc-bad">未找到随应用分发的 Bridge</span>'}<br/>
         初始化：${b?.initialized ? '<span class="tc-ok">已完成</span>' : "未完成"}<br/>
         运行状态：${b?.running ? `<span class="tc-ok">运行中（${esc(b.bind ?? "")}，PID ${esc(b.pid ?? "")}）</span>` : "未运行"}<br/>
-        默认仅监听 127.0.0.1；局域网访问需在初始化时显式填写本机局域网 IP，证书与防火墙确认走系统机制，本应用不会静默提权或自动信任证书。
+        ${b?.running ? `本机连接：<strong>https://${esc(b.bind ?? "")}</strong> —— Bridge 已在本机运行，Windows 端无需再手动填写或拼接连接串；iPhone 配对请直接使用下方生成的配对串扫码（配对串已包含本机连接信息）。<br/>` : ""}
+        默认仅监听 127.0.0.1；局域网访问需在初始化时显式填写本机局域网 IP${b?.detectedLanIp ? `（已自动检测到本机局域网 IP：${esc(b.detectedLanIp)}，已预填到下方输入框，可手动修改）` : ""}，证书与防火墙确认走系统机制，本应用不会静默提权或自动信任证书。
       </div>
       <div class="tc-row">
         <button class="tc-btn" data-tc-action="bridge-init" type="button">一键初始化</button>
-        <input id="tc-lan-ip" class="tc-input" placeholder="可选：局域网 IP（如 192.168.1.10，留空仅本机）" />
+        <input id="tc-lan-ip" class="tc-input" placeholder="可选：局域网 IP（如 192.168.1.10，留空仅本机）" value="${esc(b?.lanIp ?? b?.detectedLanIp ?? "")}" />
         <button class="tc-btn" data-tc-action="bridge-start" type="button">启动</button>
         <button class="tc-btn secondary" data-tc-action="bridge-restart" type="button">重启</button>
         <button class="tc-btn danger" data-tc-action="bridge-stop" type="button">停止</button>
@@ -218,12 +265,16 @@ function renderBridge(): string {
       ${b?.logTail ? `<div class="tc-pre">${esc(b.logTail)}</div>` : ""}
     </div>
     <div class="tc-card"><h4>iPhone 扫码配对</h4>
-      <div class="tc-muted">生成一次性配对串（5 分钟内有效、用后失效）。用 iPhone 相机扫码，或把配对串粘贴到手机端 DualAgent 的 Bridge 配对入口。</div>
+      <div class="tc-muted">生成一次性配对串（5 分钟内有效、用后失效）。用 iPhone 相机扫码，或把配对串粘贴到手机端 DualAgent 的 Bridge 配对入口。配对全程走 TLS 并校验自签证书指纹，本应用不会跳过证书验证。</div>
       <div class="tc-row">
         <input id="tc-pair-label" class="tc-input" placeholder="设备名称，如 我的 iPhone" value="iPhone" />
         <button class="tc-btn" data-tc-action="bridge-pairing" type="button">生成配对二维码</button>
       </div>
-      ${pairing ? `<div class="tc-row"><span class="tc-qr">${String(pairing.qrSvg ?? "")}</span></div><div class="tc-pre">${esc(pairing.pairing)}</div>` : ""}
+      <div class="tc-row">
+        <label class="tc-muted"><input id="tc-pair-allow-login" type="checkbox" /> 允许该设备新增账号并发起官方授权</label>
+      </div>
+      <div class="tc-muted">默认不勾选：设备只能查看状态与接收常规任务。勾选后，该设备经配对确认可获得以下授权范围：新增 Codex 账号、发起官方账号授权、登记获准访问的项目、执行授权范围内的开发任务。请仅为你本人持有的设备勾选。</div>
+      ${pairing ? `<div class="tc-row"><span class="tc-qr">${String(pairing.qrSvg ?? "")}</span></div><div class="tc-pre">${esc(pairing.pairing)}</div><div class="tc-row"><button class="tc-btn secondary" data-tc-action="copy-pairing" type="button">复制配对串</button><span id="tc-pair-msg" class="tc-muted"></span></div>` : ""}
     </div>
     <div class="tc-card"><h4>已配对设备</h4>
       ${devices.length === 0 ? '<div class="tc-muted">暂无已配对设备</div>' : `<table class="tc-table"><tr><th>设备</th><th>配对时间</th><th>令牌过期</th><th></th></tr>${devices.map((d) => `<tr><td>${esc(d.label)}<br/><span class="tc-muted">${esc(String(d.id).slice(0, 12))}…</span></td><td>${esc(d.pairedAt ?? "")}</td><td>${d.expired ? '<span class="tc-bad">已过期</span>' : esc(d.expiresAt ?? "—")}</td><td><button class="tc-btn danger" data-tc-action="bridge-revoke" data-tc-id="${esc(d.id)}" type="button">撤销</button></td></tr>`).join("")}</table>`}
@@ -247,6 +298,8 @@ function renderAdvanced(): string {
 
 function paint(): void {
   const el = ensureContainer();
+  // 重建前先快照当前表单值，重建后回填，避免用户未保存的输入被销毁。
+  snapshotForm();
   const body =
     activeTab === "guide"
       ? renderGuide()
@@ -273,10 +326,14 @@ function paint(): void {
     </div>
   `;
   bind();
+  restoreForm();
 }
 
 async function run(action: () => Promise<void>): Promise<void> {
   if (busy) return;
+  // 进入 busy 重渲染前先锁定表单参数，action() 执行时输入框已被销毁，
+  // 只能从快照读取（见 handleAction 中的 val/checkedVal）。
+  snapshotForm();
   busy = true;
   paint();
   try {
@@ -321,7 +378,17 @@ function bind(): void {
 
 async function handleAction(action: string, node: HTMLElement): Promise<void> {
   const el = ensureContainer();
-  const val = (id: string) => (el.querySelector<HTMLInputElement | HTMLSelectElement>(id)?.value ?? "").trim();
+  // 元素存在时读元素；元素已被 busy 重渲染销毁时读快照（run() 进入前已快照）。
+  const val = (id: string) => {
+    const node = el.querySelector<HTMLInputElement | HTMLSelectElement>(id);
+    if (node) return node.value.trim();
+    return (snapValue(id) ?? "").trim();
+  };
+  const checkedVal = (id: string, fallback: boolean) => {
+    const node = el.querySelector<HTMLInputElement>(id);
+    if (node) return node.checked;
+    return snapChecked(id) ?? fallback;
+  };
   switch (action) {
     case "close":
       closeToolsCenter();
@@ -337,7 +404,7 @@ async function handleAction(action: string, node: HTMLElement): Promise<void> {
           settings: {
             preferred: val("#tc-pref") || "auto",
             customPath: val("#tc-custom-path") || null,
-            webviewFallback: (el.querySelector<HTMLInputElement>("#tc-webview-fallback")?.checked ?? true) === true,
+            webviewFallback: checkedVal("#tc-webview-fallback", true),
           },
         });
         cache.settings = await invoke("get_browser_settings");
@@ -396,11 +463,23 @@ async function handleAction(action: string, node: HTMLElement): Promise<void> {
       await run(async () => {
         cache.pairing = await invoke("bridge_local_pairing", {
           label: val("#tc-pair-label") || "iPhone",
-          allowAccountLogin: false,
+          allowAccountLogin: checkedVal("#tc-pair-allow-login", false),
         });
         cache.devices = await invoke("bridge_local_devices").catch(() => []);
       });
       return;
+    case "copy-pairing": {
+      const text = String((cache.pairing as AnyRecord | null)?.pairing ?? "");
+      const msg = el.querySelector("#tc-pair-msg");
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        if (msg) msg.textContent = "配对串已复制（5 分钟内有效）。";
+      } catch {
+        if (msg) msg.textContent = "自动复制失败，请手动选中上方配对串复制。";
+      }
+      return;
+    }
     case "bridge-revoke":
       await run(async () => {
         cache.devices = await invoke("bridge_local_devices");
