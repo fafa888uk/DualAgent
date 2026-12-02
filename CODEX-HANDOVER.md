@@ -19,7 +19,12 @@
 ## Codex 访问 / Codex access
 
 Codex 通过 OpenAI 官方 GitHub App 授权访问本仓库（不是 Muse 的 GitHub App）。
-同步前请确认：
+
+已核查（2026-12-02）：ChatGPT Codex Connector 已安装，Repository access 为
+All repositories（自动包含本仓库）；权限为 checks / commit statuses / metadata
+只读，actions / code / issues / pull requests / workflows 读写。Codex 侧访问
+权限已就绪，无需再改。仓库 Workflow permissions 已设为 Read and write，
+Actions 允许全部工作流。同步前仍请确认：
 
 1. 在 ChatGPT / Codex 的 GitHub 连接设置中，授权仓库包含
    `fafa888uk/DualAgent`（或安装范围为 All repositories）。
