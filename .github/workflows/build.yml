@@ -71,7 +71,8 @@ jobs:
       matrix:
         include:
           - target: ios
-            os: macos-latest
+            # Use the standard Intel pool so iOS builds do not wait behind macOS arm64 jobs.
+            os: macos-15-intel
             rust: aarch64-apple-ios
           - target: windows-x64
             os: windows-latest

@@ -3,7 +3,7 @@
 ## 免费编译策略 / Free build policy
 
 - 仅使用 GitHub Actions 面向公开仓库提供的免费标准 Hosted Runner：
-  `macos-latest`、`windows-latest`、`ubuntu-latest`。
+  `macos-15-intel`（iOS）、`macos-latest`、`windows-latest`、`ubuntu-latest`。
 - Only free standard GitHub-hosted runners for public repositories are used.
 - 严格禁止付费 Larger Runner、付费云编译服务及任何未经授权的付费服务。
   Larger runners and paid build services are strictly prohibited.
@@ -13,7 +13,7 @@
 
 ## 自动构建产物 / Artifacts
 
-`Build` 工作流（push / PR / 手动触发 / Release 调用）在三大 Runner 上按目标矩阵构建：
+`Build` 工作流（push / PR / 手动触发 / Release 调用）按目标矩阵构建：
 
 - iOS 未签名 IPA（支持自签安装）/ unsigned iOS IPA
 - Windows x64 应用与便携版 ZIP / Windows x64 app + portable ZIP
