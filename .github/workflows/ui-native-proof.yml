@@ -33,15 +33,15 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           $ErrorActionPreference="Stop"
+          $deadline=(Get-Date).AddMinutes(24)
           foreach($item in @(@("before",$env:BASE_SHA),@("after",$env:HEAD_SHA))){
-            $deadline=(Get-Date).AddMinutes(23)
+            $match=$null
             do {
               $url="repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=dualagent-windows-x64&per_page=100"
               $result=gh api $url | ConvertFrom-Json
               if($LASTEXITCODE){throw "Cannot read artifact catalog"}
               $match=$result.artifacts | Where-Object { !$_.expired -and $_.workflow_run.head_sha -eq $item[1] } | Select-Object -First 1
               if($match){break}
-              if($item[0] -eq "before"){throw "No x64 baseline artifact for exact base SHA $($item[1])"}
               Start-Sleep -Seconds 25
             }while((Get-Date) -lt $deadline)
             if(!$match){throw "No matching x64 artifact for $($item[1])"}
