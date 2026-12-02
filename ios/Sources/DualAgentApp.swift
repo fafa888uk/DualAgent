@@ -1,0 +1,112 @@
+import SwiftUI
+
+@main
+struct DualAgentApp: App {
+    @StateObject private var state = AppState()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(state)
+                .task {
+                    await state.unlockIfNeeded()
+                    await state.refresh()
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active {
+                        Task { await state.refresh() }
+                    }
+                }
+        }
+    }
+}
+
+/// Liquid Glass surface: iOS 26 glassEffect where available, Material
+/// fallback on earlier systems (deployment target iOS 17).
+struct GlassCard<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            content
+                .padding(14)
+                .glassEffect(.regular.tint(.indigo.opacity(0.12)), in: .rect(cornerRadius: 18))
+        } else {
+            content
+                .padding(14)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        }
+    }
+}
+
+struct ConnectionBanner: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(color)
+                .frame(width: 9, height: 9)
+            Text(label)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private var color: Color {
+        switch state.connection {
+        case .online: return .green
+        case .offline: return .red
+        case .unpaired: return .orange
+        case .unknown: return .gray
+        }
+    }
+
+    private var label: String {
+        switch state.connection {
+        case .online: return "Bridge 在线 · 数据为实时状态"
+        case .offline: return "Bridge 离线 · 显示的是上次同步数据，不代表任务仍在运行"
+        case .unpaired: return "未配对 · 请到「我的」页扫码配对 Windows 端"
+        case .unknown: return "正在检测连接…"
+        }
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        Group {
+            if state.requireBiometrics && state.api.isPaired && !state.unlocked {
+                VStack(spacing: 16) {
+                    Image(systemName: "faceid")
+                        .font(.system(size: 44))
+                    Text("DualAgent 已锁定")
+                        .font(.headline)
+                    Button("用 Face ID 解锁") {
+                        Task { await state.unlockIfNeeded() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding()
+            } else {
+                TabView {
+                    HomeView()
+                        .tabItem { Label("首页", systemImage: "house.fill") }
+                    GroupsView()
+                        .tabItem { Label("群组", systemImage: "person.3.fill") }
+                    TasksView()
+                        .tabItem { Label("任务", systemImage: "checklist") }
+                    ProjectsView()
+                        .tabItem { Label("项目", systemImage: "folder.fill") }
+                    MeView()
+                        .tabItem { Label("我的", systemImage: "person.crop.circle") }
+                }
+                .tint(.indigo)
+            }
+        }
+    }
+}
