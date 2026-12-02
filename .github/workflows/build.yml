@@ -20,8 +20,28 @@ env:
   DUALAGENT_ARTIFACT_DIR: ${{ github.workspace }}/release-dist
 
 jobs:
+  detect:
+    name: Verify project structure
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          for file in package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.lock bridge/go.mod scripts/build-ios-ipa.sh; do
+            test -s "$file" || exit 1
+            printf '%s\n' "$file"
+          done | tee structure-report.txt
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: structure-report
+          path: structure-report.txt
+          if-no-files-found: error
+
   test:
     name: Test gate
+    needs: detect
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -45,6 +65,7 @@ jobs:
 
   build:
     name: Build ${{ matrix.target }}
+    needs: detect
     strategy:
       fail-fast: false
       matrix:
@@ -115,6 +136,7 @@ jobs:
 
   bridge:
     name: Build Bridge packages
+    needs: detect
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

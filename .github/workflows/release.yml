@@ -3,6 +3,16 @@ name: Release (free hosted runners)
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag. Run this workflow from the same tag."
+        required: true
+        type: string
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -15,8 +25,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Require matching bundle version and acceptance for stable tags
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
+          [[ "$GITHUB_REF_TYPE" == tag ]]
+          [[ -z "$REQUESTED_TAG" || "$REQUESTED_TAG" == "$GITHUB_REF_NAME" ]]
           if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc|pre|test)\.[0-9]+)?$ ]]; then
             echo "Unsupported tag: $GITHUB_REF_NAME" >&2
             exit 1
