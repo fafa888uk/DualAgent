@@ -25,12 +25,34 @@ $exe = Get-Item -LiteralPath (Join-Path $folder 'multi-agent-account-manager.exe
 $watch=[Diagnostics.Stopwatch]::StartNew()
 $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
 $listener.Start(); $port=$listener.LocalEndpoint.Port; $listener.Stop()
+# [takeover D3] Probe the WebView2 Runtime before launch and keep the evidence,
+# so a missing Runtime is distinguishable from an application failure.
+$wv2 = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue
+$edge = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction SilentlyContinue
+[pscustomobject]@{
+  webview2RuntimeVersion = $wv2.pv
+  edgePath = $edge.'(default)'
+  os = [Environment]::OSVersion.VersionString
+  psVersion = $PSVersionTable.PSVersion.ToString()
+} | ConvertTo-Json | Set-Content (Join-Path $out "$Label-environment.json")
+if (-not $wv2.pv) { throw 'WebView2 Runtime not installed on this runner (registry pv missing)' }
 $p=Start-Process -FilePath $exe.FullName -WorkingDirectory $folder -PassThru -Environment @{ WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port"; WEBVIEW2_USER_DATA_FOLDER=(Join-Path $folder 'empty-webview-profile') }
 try {
     do { Start-Sleep -Milliseconds 80; $p.Refresh(); if ($p.HasExited) {throw "Application exited: $($p.ExitCode)"} }
     until ($p.MainWindowHandle -ne 0 -or $watch.Elapsed.TotalSeconds -gt 75)
     $ms=$watch.ElapsedMilliseconds; $h=$p.MainWindowHandle
     if($h -eq 0){throw 'No native application window'}
+    # [takeover D3] Verify the CDP debugging port actually listens before the
+    # node evidence script runs; if it never listens while the Runtime exists,
+    # the app-side WebView2 environment did not honour the injected arguments.
+    $portDeadline = (Get-Date).AddSeconds(30)
+    $listening = $false
+    while ((Get-Date) -lt $portDeadline) {
+      $client = [Net.Sockets.TcpClient]::new()
+      try { $client.Connect([Net.IPAddress]::Loopback, $port); $listening = $true; break }
+      catch { Start-Sleep -Milliseconds 250 } finally { $client.Dispose() }
+    }
+    "$Label cdp-port-listening=$listening port=$port" | Add-Content (Join-Path $out "$Label-environment.json")
     [void][WorkspaceWin]::ShowWindow($h,9)
     $screen=[Windows.Forms.Screen]::PrimaryScreen.Bounds
     foreach($size in @(@(1050,740),@(800,600))){
@@ -38,8 +60,11 @@ try {
       [void][WorkspaceWin]::MoveWindow($h,4,4,$width,$height,$true)
       [void][WorkspaceWin]::SetForegroundWindow($h)
       Start-Sleep -Seconds 3
-      node scripts/ui/webview-evidence.mjs $port (Join-Path $out "$Label-WebView2-$width-$height") $Label
-      if($LASTEXITCODE){throw 'Could not capture packaged WebView2 content'}
+      # [takeover D3] Keep the node evidence output on disk instead of
+      # discarding it behind a generic throw message.
+      $nodeLog = Join-Path $out "$Label-webview-evidence.log"
+      node scripts/ui/webview-evidence.mjs $port (Join-Path $out "$Label-WebView2-$width-$height") $Label *>&1 | Tee-Object -FilePath $nodeLog
+      if($LASTEXITCODE){throw "Could not capture packaged WebView2 content; see $Label-webview-evidence.log"}
       if([WorkspaceWin]::GetForegroundWindow() -ne $h){continue}
       $rect=New-Object WorkspaceWin+R
       if(![WorkspaceWin]::GetWindowRect($h,[ref]$rect)){throw 'No window bounds'}

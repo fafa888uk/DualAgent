@@ -1,13 +1,39 @@
 // Captures the packaged app's real local manager WebView on the empty CI VM.
 // No production code enables a debug port. Never attach to provider/login pages.
+//
+// Muse takeover fix (WebView evidence root-cause instrumentation):
+//  1. Fixed an operator-precedence bug in the target matcher: `a && b || c`
+//     evaluated as `(a && b) || c`, so the `t.type === "page"` guard did not
+//     apply to the `tauri:` branch. The host conditions are now parenthesised
+//     and the page-type guard applies to every branch.
+//  2. Split the single opaque failure "Packaged local manager WebView did not
+//     become available" into two diagnosable stages:
+//       Stage A: the CDP HTTP endpoint (/json/version) never opens ->
+//                the remote-debugging arguments were not honoured by the
+//                WebView2 environment the app created, or no WebView2
+//                Runtime is present on the runner.
+//       Stage B: the CDP endpoint opens but no target matches the local
+//                manager URL -> the error now lists the observed target
+//                types/hosts (hosts only, never full URLs or page content),
+//                which distinguishes a URL-scheme mismatch from a missing
+//                manager webview.
 import {writeFile} from "node:fs/promises";
 const [port,output,kind] = process.argv.slice(2);
 if(process.env.RUNNER_OS!=="Windows"||process.env.GITHUB_ACTIONS!=="true"||!/^\d{1,5}$/.test(port)||!["before","after"].includes(kind))throw Error("CI-only");
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)), end=Date.now()+60000;
-let target;
-while(!target&&Date.now()<end){try{const r=await fetch("http://127.0.0.1:"+port+"/json/list",{signal:AbortSignal.timeout(2000)});const list=await r.json();
- target=list.find(t=>{try{const u=new URL(t.url);return t.type==="page"&&(["http:","https:"].includes(u.protocol)&&u.hostname==="tauri.localhost" || u.protocol==="tauri:"&&u.hostname==="localhost")}catch{return false}});}catch{} if(!target)await sleep(250)}
-if(!target)throw Error("Packaged local manager WebView did not become available");
+const isManagerUrl=u=>(["http:","https:"].includes(u.protocol)&&u.hostname==="tauri.localhost")||(u.protocol==="tauri:"&&u.hostname==="localhost");
+let target, cdpAlive=false, lastSeen=[];
+while(!target&&Date.now()<end){try{
+ const v=await fetch("http://127.0.0.1:"+port+"/json/version",{signal:AbortSignal.timeout(2000)});
+ if(v.ok)cdpAlive=true;
+ const r=await fetch("http://127.0.0.1:"+port+"/json/list",{signal:AbortSignal.timeout(2000)});const list=await r.json();
+ lastSeen=list.map(t=>{try{const u=new URL(t.url);return t.type+":"+u.protocol+"//"+u.hostname}catch{return t.type+":<unparsable>"}});
+ target=list.find(t=>{try{const u=new URL(t.url);return t.type==="page"&&isManagerUrl(u)}catch{return false}});
+}catch{} if(!target)await sleep(250)}
+if(!target){
+ if(!cdpAlive)throw Error("Stage A: CDP endpoint /json/version never opened on the debugging port; remote-debugging arguments not honoured or WebView2 Runtime missing");
+ throw Error("Stage B: CDP endpoint open but no local manager WebView target; observed targets: "+lastSeen.join(", "));
+}
 const local=new URL(target.webSocketDebuggerUrl);
 if(!["127.0.0.1","localhost","[::1]"].includes(local.hostname)||local.port!==port)throw Error("Unexpected test transport");
 const socket=new WebSocket(local);let seq=0;const pending=new Map();

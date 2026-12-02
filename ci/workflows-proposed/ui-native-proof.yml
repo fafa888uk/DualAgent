@@ -1,0 +1,77 @@
+name: UI evidence (standard public runners)
+# Muse takeover prepared version — NEEDS WEB-UI PLACEMENT.
+# The Muse GitHub App / OAuth token has no Workflows permission (403), so this
+# file cannot be pushed via API/CLI. Place it at .github/workflows/ui-native-proof.yml
+# through the GitHub web UI. Changes vs the PR #6 version are marked [takeover]:
+#  1. [takeover] The artifact-wait deadline is now per-SHA (24 min each) instead
+#     of one shared deadline that starved the "after" artifact.
+#  2. [takeover] A WebView2 Runtime / Edge presence probe runs before capture
+#     and is uploaded with the evidence, so environment failures are
+#     distinguishable from application failures.
+#  3. [takeover] Evidence upload already used `if: always()`; kept unchanged.
+on:
+  pull_request:
+    branches: [main]
+    paths: ['src/ui/**', 'src/main.ts', 'ios/Sources/**', 'scripts/ui/**', '.github/workflows/ui-native-proof.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ui-proof-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: bash scripts/ui/capture-ios.sh
+      - uses: actions/upload-artifact@v4
+        with: {name: ui-ios-simulator, path: ui-evidence, retention-days: 7}
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Probe WebView2 Runtime and Edge
+        shell: pwsh
+        run: |
+          $wv2 = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue
+          Write-Output "WebView2 Runtime pv: $($wv2.pv)"
+          if (-not $wv2.pv) { throw 'WebView2 Runtime not installed on this runner' }
+      - name: Locate existing x64 builds (no new build dispatch)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $ErrorActionPreference="Stop"
+          foreach($item in @(@("before",$env:BASE_SHA),@("after",$env:HEAD_SHA))){
+            $deadline=(Get-Date).AddMinutes(24)
+            $match=$null
+            do {
+              $url="repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=dualagent-windows-x64&per_page=100"
+              $result=gh api $url | ConvertFrom-Json
+              if($LASTEXITCODE){throw "Cannot read artifact catalog"}
+              $match=$result.artifacts | Where-Object { !$_.expired -and $_.workflow_run.head_sha -eq $item[1] } | Select-Object -First 1
+              if($match){break}
+              Start-Sleep -Seconds 25
+            }while((Get-Date) -lt $deadline)
+            if(!$match){throw "No matching x64 artifact for $($item[1])"}
+            gh run download $match.workflow_run.id --name dualagent-windows-x64 --dir $item[0]
+            if($LASTEXITCODE){throw "Download failed"}
+          }
+      - name: Open original then candidate on disposable runner
+        shell: pwsh
+        run: |
+          foreach($label in @("before","after")){
+            $zip=@(Get-ChildItem -LiteralPath $label -Recurse -Filter '*portable.zip')
+            if($zip.Count -ne 1){throw "Expected exactly one portable zip"}
+            ./scripts/ui/capture-windows.ps1 -Archive $zip[0].FullName -Label $label
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: ui-windows-native, path: ui-evidence, retention-days: 7, if-no-files-found: ignore}
