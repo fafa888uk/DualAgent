@@ -1,3 +1,10 @@
+## 0.2.1-beta.1 (2026-12-02)
+
+- Critical fix: broken Tauri ACL chain. lib.rs registered 131 commands but build.rs AppManifest declared only 55 and the capability granted only 55, so 76 commands were rejected by the ACL at runtime (including save_browser_settings and the browser, Bridge, memory, scheduler, approval, quota, group, update and proxy-pool commands). All 131 are now declared and granted.
+- Permanent CI gate: scripts/ci/check-tauri-commands.py now checks the full chain (definition -> registration -> AppManifest -> capability -> least-privilege audit); any gap blocks release.
+- Privilege boundary unchanged: app commands are granted only to the local manager webview (local: true); remote account pages receive none. No wildcard grants.
+- Note: the v0.2.0-beta.1 Windows build carries this defect and its release run was cancelled; do not use it. This is the fixed build.
+
 # DualAgent v0.2.0 (development, unreleased)
 
 - New: Project Memory Engine — persistent shared project memory (goals, requirements, version, architecture, task states, known errors, test/build results, reviews, next steps); versioned entries with per-project sequence numbers for incremental sync; concurrent edits surface as conflicts instead of silent overwrites; sensitive entries encrypted at rest (enc:v1:); structured context packs for members (keyword/tag retrieval, not semantic search); structured handover reports stored in memory and exportable as Markdown.

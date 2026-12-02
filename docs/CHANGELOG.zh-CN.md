@@ -1,3 +1,10 @@
+## 0.2.1-beta.1（2026-12-02）
+
+- 严重修复：Tauri ACL 权限链断裂。lib.rs 注册 131 个命令，但 build.rs AppManifest 仅声明 55 个、capabilities 仅授权 55 个，导致 76 个命令在真实运行时被 ACL 拒绝（含 save_browser_settings 等浏览器、Bridge、记忆、调度、审批、额度、群组、更新、代理池命令）。现已全量补齐：声明 131、授权 131。
+- 新增永久 CI 门禁：scripts/ci/check-tauri-commands.py 扩展为全链检查（定义 → 注册 → AppManifest → Capability → 越权检查），任一环节缺失即阻断发布。
+- 权限边界不变：全部应用命令仅授予本地 manager WebView（local: true），远程账号网页不获得任何本地命令权限，无通配符授权。
+- 说明：v0.2.0-beta.1 的 Windows 构建存在上述缺陷，其发布流水线已取消，请勿使用；本版为修复版。
+
 # DualAgent v0.2.0（开发版，未发布）
 
 - 新增：Project Memory Engine 项目共享记忆引擎——目标/需求/版本/架构/任务状态/已知错误/测试与编译结果/审核意见/下一步计划持久化；条目版本化 + 项目内序号增量同步；并发修改产生冲突标记不静默覆盖；敏感条目 enc:v1: 加密落盘；为成员生成结构化上下文包（关键词/标签检索，非语义检索）；结构化交接报告写入记忆并可导出 Markdown。
