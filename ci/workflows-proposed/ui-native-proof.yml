@@ -6,18 +6,32 @@
 #  1. Artifact-wait deadline is per-SHA (24 min each) instead of one shared
 #     deadline that starved the "after" artifact (D4).
 #  2. windows job timeout 32 -> 40 minutes (native capture does more work).
+#  3. workflow_dispatch entry with base_sha/head_sha inputs: PR events
+#     initiated through the Muse GitHub App token produced NO workflow runs
+#     for PR #9 (opened/synchronize/reopened all verified run-less on
+#     2026-12-03, while workflow_dispatch of build.yml started instantly),
+#     so evidence must be re-runnable on demand. Dispatch defaults:
+#     before = current main head artifact, after = the dispatched ref.
 # Until placement, the live workflow still runs the new capture script
-# (its path triggers include scripts/ui/**); only fixes 1-2 wait for placement.
+# (its path triggers include scripts/ui/**); only fixes 1-3 wait for placement.
 name: UI evidence (standard public runners)
 on:
   pull_request:
     branches: [main]
     paths: ['src/ui/**', 'src/main.ts', 'ios/Sources/**', 'scripts/ui/**', '.github/workflows/ui-native-proof.yml']
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: 'Baseline (before) commit SHA with a dualagent-windows-x64 artifact'
+        required: true
+      head_sha:
+        description: 'Candidate (after) commit SHA with a dualagent-windows-x64 artifact'
+        required: true
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: ui-proof-${{ github.event.pull_request.number }}
+  group: ui-proof-${{ github.event.pull_request.number || inputs.head_sha }}
   cancel-in-progress: true
 jobs:
   simulator:
@@ -39,8 +53,8 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.head_sha }}
         run: |
           $ErrorActionPreference="Stop"
           foreach($item in @(@("before",$env:BASE_SHA),@("after",$env:HEAD_SHA))){
