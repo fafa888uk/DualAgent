@@ -1,0 +1,24 @@
+# DualAgent — Codemagic workflows (independent app, App ID 6b101643a5e66880cf494dd2)
+# Free tier only: mac_mini_m2, no billing enabled. Quota is account-level and
+# shared with LilaShift; the in-app build quota ledger tracks per-project use.
+workflows:
+  dualagent-ios-native:
+    name: DualAgent iOS Native (SwiftUI)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: 26.0
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          brew install xcodegen
+      - name: Generate Xcode project
+        script: |
+          cd ios
+          xcodegen generate
+      - name: Build SwiftUI app (unsigned)
+        script: |
+          cd ios
+          xcodebuild -project DualAgent.xcodeproj -scheme DualAgent \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO build
