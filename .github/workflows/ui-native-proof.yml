@@ -1,0 +1,61 @@
+name: UI evidence (standard public runners)
+on:
+  pull_request:
+    branches: [main]
+    paths: ['src/ui/**', 'src/main.ts', 'ios/Sources/**', 'scripts/ui/**', '.github/workflows/ui-native-proof.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ui-proof-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: bash scripts/ui/capture-ios.sh
+      - uses: actions/upload-artifact@v4
+        with: {name: ui-ios-simulator, path: ui-evidence, retention-days: 7}
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Locate existing x64 builds (no new build dispatch)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $ErrorActionPreference="Stop"
+          $deadline=(Get-Date).AddMinutes(24)
+          foreach($item in @(@("before",$env:BASE_SHA),@("after",$env:HEAD_SHA))){
+            $match=$null
+            do {
+              $url="repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=dualagent-windows-x64&per_page=100"
+              $result=gh api $url | ConvertFrom-Json
+              if($LASTEXITCODE){throw "Cannot read artifact catalog"}
+              $match=$result.artifacts | Where-Object { !$_.expired -and $_.workflow_run.head_sha -eq $item[1] } | Select-Object -First 1
+              if($match){break}
+              Start-Sleep -Seconds 25
+            }while((Get-Date) -lt $deadline)
+            if(!$match){throw "No matching x64 artifact for $($item[1])"}
+            gh run download $match.workflow_run.id --name dualagent-windows-x64 --dir $item[0]
+            if($LASTEXITCODE){throw "Download failed"}
+          }
+      - name: Open original then candidate on disposable runner
+        shell: pwsh
+        run: |
+          foreach($label in @("before","after")){
+            $zip=@(Get-ChildItem -LiteralPath $label -Recurse -Filter '*portable.zip')
+            if($zip.Count -ne 1){throw "Expected exactly one portable zip"}
+            ./scripts/ui/capture-windows.ps1 -Archive $zip[0].FullName -Label $label
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: ui-windows-native, path: ui-evidence, retention-days: 7, if-no-files-found: ignore}

@@ -3,6 +3,8 @@ mod approval;
 mod bridge_manager;
 mod build_quota;
 mod group_workspace;
+mod workspace_github;
+use workspace_github::workspace_github_read;
 mod project_memory;
 mod scheduler;
 mod browser_manager;
@@ -1312,6 +1314,7 @@ pub fn run() {
       quota_list_usage,
       group_init_workspace,
       group_list_workspaces,
+      workspace_github_read,
       group_recommend_roles,
       agent_infer_capabilities,
       pair_codex_bridge,

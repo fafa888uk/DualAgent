@@ -1,72 +1,68 @@
 import SwiftUI
 
-/// Tasks: live Bridge jobs grouped by state, with real remote control
-/// (pause / resume / cancel via the protocol control endpoint). Offline
-/// state disables controls instead of pretending they worked.
 struct TasksView: View {
     @EnvironmentObject var state: AppState
-    @State private var filter: String = "全部"
+    @State private var filter = "全部"
+    @State private var query = ""
+    @State private var cancelling: BridgeJob?
+    @State private var pending: Set<String> = []
 
-    private let filters = ["全部", "执行中", "等待审批", "已完成", "异常"]
-
-    private var filtered: [BridgeJob] {
-        switch filter {
-        case "执行中": return state.jobs.filter { $0.state == "running" }
-        case "等待审批": return state.jobs.filter { $0.state == "review" || $0.state == "queued" }
-        case "已完成": return state.jobs.filter { $0.state == "completed" || $0.state == "done" }
-        case "异常": return state.jobs.filter { $0.state == "failed" || $0.state == "interrupted" }
-        default: return state.jobs
+    private let filters = ["全部", "等待", "执行中", "审核中", "阻塞", "已完成", "失败", "已中断"]
+    private func label(_ raw: String) -> String {
+        switch raw {
+        case "queued", "pending", "waiting": return "等待"
+        case "running": return "执行中"
+        case "review", "waiting_approval", "in_review": return "审核中"
+        case "blocked": return "阻塞"
+        case "completed", "done", "succeeded": return "已完成"
+        case "failed", "error": return "失败"
+        case "interrupted", "cancelled", "canceled", "paused": return "已中断"
+        default: return raw.isEmpty ? "未知" : raw
         }
     }
-
+    private var filtered: [BridgeJob] {
+        state.jobs.filter { job in
+            (filter == "全部" || label(job.state) == filter) &&
+            (query.isEmpty || [job.id, job.project, job.account, job.engine ?? ""].contains { $0.localizedCaseInsensitiveContains(query) })
+        }
+    }
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 10) {
-                ConnectionBanner()
-                Picker("筛选", selection: $filter) {
-                    ForEach(filters, id: \.self) { Text($0) }
+            List {
+                Section {
+                    ConnectionBanner()
+                    Picker("任务状态", selection: $filter) { ForEach(filters, id: \.self) { Text($0) } }
+                    if let error = state.lastError { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red).font(.footnote) }
                 }
-                .pickerStyle(.segmented)
-
-                if let error = state.lastError, state.connection == .offline {
-                    Text(error).font(.footnote).foregroundStyle(.red)
+                if filtered.isEmpty {
+                    ContentUnavailableView(state.connection == .unpaired ? "尚未连接设备" : "没有匹配的任务", systemImage: "checklist", description: Text("配对状态、搜索词和状态筛选都会影响这里的结果。"))
                 }
-
-                List(filtered) { job in
-                    VStack(alignment: .leading, spacing: 6) {
+                ForEach(filtered) { job in
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(label(job.state)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Text(job.project.isEmpty ? "未知项目" : job.project).font(.headline)
+                        Text(job.id).font(.caption.monospaced()).textSelection(.enabled)
+                        Text([job.account.isEmpty ? "未知账号" : job.account, job.engine ?? "未知引擎"].joined(separator: " · ")).font(.footnote)
                         HStack {
-                            Text(job.id).font(.subheadline).bold().lineLimit(1)
-                            Spacer()
-                            Text(job.state)
-                                .font(.caption).bold()
-                                .foregroundStyle(color(for: job.state))
-                        }
-                        Text("账号 \(job.account) · 引擎 \(job.engine ?? "codex") · 项目 \(job.project)")
-                            .font(.caption).foregroundStyle(.secondary)
-                        HStack(spacing: 10) {
-                            Button("暂停") { Task { await state.control(jobId: job.id, action: "pause") } }
-                            Button("恢复") { Task { await state.control(jobId: job.id, action: "resume") } }
-                            Button("取消", role: .destructive) { Task { await state.control(jobId: job.id, action: "cancel") } }
-                        }
-                        .font(.caption)
-                        .disabled(state.connection != .online)
-                    }
-                    .padding(.vertical, 4)
+                            if job.state == "running" { Button("暂停") { run(job.id, "pause") } }
+                            if ["paused", "interrupted"].contains(job.state) { Button("恢复") { run(job.id, "resume") } }
+                            if ["queued","running"].contains(job.state) { Button("取消任务", role: .destructive) { cancelling = job } }
+                            if pending.contains(job.id) { ProgressView() }
+                        }.buttonStyle(.borderless).disabled(state.connection != .online || pending.contains(job.id))
+                    }.padding(.vertical, 4)
                 }
-                .listStyle(.plain)
             }
-            .padding(.horizontal)
-            .navigationTitle("任务")
+            .scrollContentBackground(.hidden).modifier(WorkspaceCanvas())
+            .navigationTitle("任务").searchable(text: $query, prompt: "项目、账号或任务 ID")
             .refreshable { await state.refresh() }
+            .alert("取消这个任务？", isPresented: Binding(get: { cancelling != nil }, set: { if !$0 { cancelling = nil } }), presenting: cancelling) { job in
+                Button("保留任务", role: .cancel) { cancelling = nil }
+                Button("取消任务", role: .destructive) { run(job.id, "cancel"); cancelling = nil }
+            } message: { Text($0.id) }
         }
     }
-
-    private func color(for jobState: String) -> Color {
-        switch jobState {
-        case "running": return .green
-        case "failed", "interrupted": return .red
-        case "review", "queued": return .orange
-        default: return .secondary
-        }
+    private func run(_ id: String, _ action: String) {
+        guard pending.insert(id).inserted else { return }
+        Task { defer { pending.remove(id) }; await state.control(jobId: id, action: action) }
     }
 }

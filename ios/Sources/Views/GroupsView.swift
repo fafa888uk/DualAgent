@@ -13,7 +13,7 @@ struct GroupsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     ConnectionBanner()
 
                     GlassCard {
@@ -52,7 +52,7 @@ struct GroupsView: View {
                                         Text(account)
                                         Spacer()
                                         let active = state.jobs.filter { $0.account == account && $0.state == "running" }.count
-                                        Text(active > 0 ? "执行中 \(active)" : "空闲")
+                                        Text(active > 0 ? "运行记录 \(active)" : "暂无执行记录")
                                             .font(.caption)
                                             .foregroundStyle(active > 0 ? .green : .secondary)
                                     }
@@ -85,7 +85,9 @@ struct GroupsView: View {
                 }
                 .padding()
             }
-            .navigationTitle("群组")
+            .scrollDismissesKeyboard(.interactively)
+            .modifier(WorkspaceCanvas())
+            .navigationTitle("团队")
             .refreshable { await state.refresh() }
             .onAppear { projectInput = state.projectId }
         }

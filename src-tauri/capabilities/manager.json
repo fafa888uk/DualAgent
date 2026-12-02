@@ -82,6 +82,7 @@
     "allow-quota-list-usage",
     "allow-group-init-workspace",
     "allow-group-list-workspaces",
+    "allow-workspace-github-read",
     "allow-group-recommend-roles",
     "allow-agent-infer-capabilities",
     "allow-pair-codex-bridge",
