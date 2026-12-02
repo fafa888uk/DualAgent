@@ -9,6 +9,12 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
+use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::{Aes256Gcm, Nonce};
+use base64::engine::general_purpose::STANDARD as B64_STORE;
+use base64::Engine as _;
+use rand::RngCore;
+
 pub const STORE_VERSION: u32 = 2;
 
 fn default_true() -> bool {
@@ -1307,11 +1313,161 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
   ))
 }
 
+/// Prefix marking a field encrypted at rest with the local store key.
+/// Format: enc:v1:<base64(nonce(12) || AES-256-GCM ciphertext)>
+pub const SECRET_PREFIX: &str = "enc:v1:";
+
+/// Local key file living next to accounts.json. Holds a random 32-byte key
+/// (base64). On Unix it is created with mode 0600. On Windows it inherits the
+/// per-user profile directory ACL (the app data dir is user-private); see
+/// docs/SECURITY-REVIEW-v0.1.1.md for the documented limitation.
+fn store_key_path(path: &Path) -> std::path::PathBuf {
+  path.with_file_name(".dualagent-store-key")
+}
+
+fn load_or_create_store_key(path: &Path) -> Result<[u8; 32], String> {
+  let key_path = store_key_path(path);
+  if let Ok(raw) = fs::read_to_string(&key_path) {
+    let bytes = B64_STORE
+      .decode(raw.trim())
+      .map_err(|_| "本地密钥文件损坏".to_string())?;
+    let key: [u8; 32] = bytes
+      .try_into()
+      .map_err(|_| "本地密钥文件长度无效".to_string())?;
+    return Ok(key);
+  }
+  let mut key = [0u8; 32];
+  rand::rngs::OsRng.fill_bytes(&mut key);
+  if let Some(parent) = key_path.parent() {
+    fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
+  }
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = fs::OpenOptions::new()
+      .write(true)
+      .create_new(true)
+      .mode(0o600)
+      .open(&key_path)
+      .map_err(|e| format!("创建本地密钥文件失败: {e}"))?;
+    f.write_all(B64_STORE.encode(key).as_bytes())
+      .map_err(|e| format!("写入本地密钥文件失败: {e}"))?;
+  }
+  #[cfg(not(unix))]
+  {
+    fs::write(&key_path, B64_STORE.encode(key))
+      .map_err(|e| format!("写入本地密钥文件失败: {e}"))?;
+  }
+  Ok(key)
+}
+
+pub fn encrypt_secret(key: &[u8; 32], plain: &str) -> Result<String, String> {
+  if plain.is_empty() || plain.starts_with(SECRET_PREFIX) {
+    return Ok(plain.to_string());
+  }
+  let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| "初始化加密器失败".to_string())?;
+  let mut nonce_bytes = [0u8; 12];
+  rand::rngs::OsRng.fill_bytes(&mut nonce_bytes);
+  let nonce = Nonce::from_slice(&nonce_bytes);
+  let ct = cipher
+    .encrypt(nonce, plain.as_bytes())
+    .map_err(|_| "加密敏感字段失败".to_string())?;
+  let mut blob = nonce_bytes.to_vec();
+  blob.extend_from_slice(&ct);
+  Ok(format!("{SECRET_PREFIX}{}", B64_STORE.encode(blob)))
+}
+
+/// Decrypts an enc:v1: value. Plaintext legacy values pass through unchanged
+/// (they are re-encrypted on the next save, i.e. automatic migration).
+pub fn decrypt_secret(key: &[u8; 32], value: &str) -> Result<String, String> {
+  let Some(body) = value.strip_prefix(SECRET_PREFIX) else {
+    return Ok(value.to_string());
+  };
+  let blob = B64_STORE
+    .decode(body.trim())
+    .map_err(|_| "敏感字段密文损坏".to_string())?;
+  if blob.len() <= 12 {
+    return Err("敏感字段密文长度无效".to_string());
+  }
+  let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| "初始化解密器失败".to_string())?;
+  let nonce = Nonce::from_slice(&blob[..12]);
+  let plain = cipher
+    .decrypt(nonce, &blob[12..])
+    .map_err(|_| "敏感字段解密失败（本地密钥不匹配？）".to_string())?;
+  String::from_utf8(plain).map_err(|_| "敏感字段解密结果不是 UTF-8".to_string())
+}
+
+fn protect_store_secrets(store: &mut AccountsStoreFile, key: &[u8; 32]) {
+  for agent in &mut store.external_agents {
+    if let Ok(v) = encrypt_secret(key, &agent.api_key) {
+      agent.api_key = v;
+    }
+  }
+  for account in &mut store.accounts {
+    if let Some(proxy) = &account.proxy_url {
+      if let Ok(v) = encrypt_secret(key, proxy) {
+        account.proxy_url = Some(v);
+      }
+    }
+  }
+  for pool in &mut store.proxy_pools {
+    for proxy in &mut pool.proxies {
+      if let Ok(v) = encrypt_secret(key, proxy) {
+        *proxy = v;
+      }
+    }
+  }
+}
+
+/// Returns true when at least one field failed to decrypt.
+fn unprotect_store_secrets(store: &mut AccountsStoreFile, key: &[u8; 32]) -> bool {
+  let mut failed = false;
+  let mut try_field = |value: &mut String| {
+    if value.starts_with(SECRET_PREFIX) {
+      match decrypt_secret(key, value) {
+        Ok(v) => *value = v,
+        Err(_) => failed = true,
+      }
+    }
+  };
+  for agent in &mut store.external_agents {
+    try_field(&mut agent.api_key);
+  }
+  for account in &mut store.accounts {
+    if let Some(proxy) = &mut account.proxy_url {
+      try_field(proxy);
+    }
+  }
+  for pool in &mut store.proxy_pools {
+    for proxy in &mut pool.proxies {
+      try_field(proxy);
+    }
+  }
+  failed
+}
+
+#[cfg(unix)]
+fn restrict_file_permissions(path: &Path) {
+  use std::os::unix::fs::PermissionsExt;
+  let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+}
+#[cfg(not(unix))]
+fn restrict_file_permissions(_path: &Path) {}
+
 pub fn save_store_atomic(path: &Path, store: &AccountsStoreFile) -> Result<(), String> {
   if let Some(parent) = path.parent() {
     fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
   }
-  let bytes = serde_json::to_vec_pretty(store).map_err(|e| format!("序列化配置失败: {e}"))?;
+  // Encrypt sensitive fields at rest (API keys, proxy URLs that may embed
+  // credentials). The in-memory store keeps plaintext; only the disk copy is
+  // protected. If the local key cannot be loaded we fall back to plaintext
+  // rather than losing the whole config, and rely on 0600 file permissions.
+  let mut disk_store = store.clone();
+  if let Ok(key) = load_or_create_store_key(path) {
+    protect_store_secrets(&mut disk_store, &key);
+  }
+  let bytes =
+    serde_json::to_vec_pretty(&disk_store).map_err(|e| format!("序列化配置失败: {e}"))?;
   let tmp_name = format!(
     ".accounts.json.tmp.{}",
     Uuid::new_v4().simple()
@@ -1328,10 +1484,13 @@ pub fn save_store_atomic(path: &Path, store: &AccountsStoreFile) -> Result<(), S
       .map_err(|e| format!("同步临时配置文件失败: {e}"))?;
   }
 
+  restrict_file_permissions(&tmp_path);
   fs::rename(&tmp_path, path).map_err(|e| {
     let _ = fs::remove_file(&tmp_path);
     format!("原子替换 accounts.json 失败: {e}")
-  })
+  })?;
+  restrict_file_permissions(path);
+  Ok(())
 }
 
 pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
@@ -1376,6 +1535,29 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
     }
   };
 
+  // Decrypt at-rest secrets; legacy plaintext values pass through and are
+  // re-encrypted on the next save (automatic migration).
+  let mut secret_decrypt_failed = false;
+  if store
+    .external_agents
+    .iter()
+    .any(|a| a.api_key.starts_with(SECRET_PREFIX))
+    || store.accounts.iter().any(|a| {
+      a.proxy_url
+        .as_deref()
+        .is_some_and(|v| v.starts_with(SECRET_PREFIX))
+    })
+    || store
+      .proxy_pools
+      .iter()
+      .any(|p| p.proxies.iter().any(|v| v.starts_with(SECRET_PREFIX)))
+  {
+    match load_or_create_store_key(path) {
+      Ok(key) => secret_decrypt_failed = unprotect_store_secrets(&mut store, &key),
+      Err(_) => secret_decrypt_failed = true,
+    }
+  }
+
   let conflicts = detect_conflicts(&store.accounts);
   if !conflicts.is_empty() {
     store.last_committed = None;
@@ -1399,14 +1581,33 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
   LoadedAccountsStore {
     store,
     conflicts: Vec::new(),
-    startup_notice: None,
+    startup_notice: if secret_decrypt_failed {
+      Some("部分敏感字段（API Key / 代理）解密失败，相关账号可能需要重新填写凭据".to_string())
+    } else {
+      None
+    },
   }
 }
 
 #[cfg(test)]
 mod tests {
-  use super::migrate_from_value;
+  use super::{decrypt_secret, encrypt_secret, migrate_from_value, SECRET_PREFIX};
   use serde_json::json;
+
+  #[test]
+  fn secret_encrypt_decrypt_roundtrip() {
+    let key = [7u8; 32];
+    let enc = encrypt_secret(&key, "sk-test-secret").expect("encrypt");
+    assert!(enc.starts_with(SECRET_PREFIX));
+    assert!(!enc.contains("sk-test-secret"));
+    assert_eq!(decrypt_secret(&key, &enc).expect("decrypt"), "sk-test-secret");
+    // Legacy plaintext passes through unchanged (auto-migration on save).
+    assert_eq!(decrypt_secret(&key, "plain").expect("plain"), "plain");
+    // Already-encrypted values are not double-encrypted.
+    assert_eq!(encrypt_secret(&key, &enc).expect("re-encrypt"), enc);
+    // Wrong key must fail, not return garbage.
+    assert!(decrypt_secret(&[9u8; 32], &enc).is_err());
+  }
 
   #[test]
   fn migrate_proxy_url_accepts_camel_snake_and_malformed_types() {

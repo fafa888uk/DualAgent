@@ -5,6 +5,14 @@ Set-Location $root
 $output = if ($env:DUALAGENT_ARTIFACT_DIR) { $env:DUALAGENT_ARTIFACT_DIR } else { Join-Path $root 'release-dist' }
 New-Item -ItemType Directory -Force -Path $output | Out-Null
 
+# Stage the matching Bridge binary as an app resource so the installer and
+# portable build ship a working one-click local Bridge (v0.1.1+).
+New-Item -ItemType Directory -Force -Path 'src-tauri/resources/bridge' | Out-Null
+Push-Location bridge
+go build -trimpath -o ../src-tauri/resources/bridge/dualagent-bridge.exe .
+if ($LASTEXITCODE -ne 0) { throw 'Bridge build for bundling failed' }
+Pop-Location
+
 npm.cmd run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --ci
 if ($LASTEXITCODE -ne 0) { throw 'Tauri Windows build failed' }
 

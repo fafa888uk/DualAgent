@@ -256,14 +256,65 @@ pub fn generate_lan_pin() -> String {
   format!("{val:06}")
 }
 
+/// LAN access token derived from the sync passphrase with PBKDF2-HMAC-SHA256
+/// (120k iterations, salt binds protocol version + port). v0.1.0 used a single
+/// SHA-256 round; v0.1.1 deliberately breaks that derivation, so both ends
+/// must run >= 0.1.1 for LAN shares (the encrypted bundle format itself is
+/// unchanged). Plaintext bundles are never served: the payload is always the
+/// AES-256-GCM envelope produced by encrypt_sync_bundle.
 pub fn derive_lan_token(port: u16, passphrase: &str) -> String {
-  let mut hasher = Sha256::new();
-  hasher.update(format!("maam-lan-v1:{port}:{}", passphrase.trim()).as_bytes());
-  let digest = hasher.finalize();
-  digest[..16]
+  let salt = format!("maam-lan-v2:{port}");
+  let mut key = [0u8; 32];
+  pbkdf2_hmac::<Sha256>(
+    passphrase.trim().as_bytes(),
+    salt.as_bytes(),
+    PBKDF2_ITERATIONS,
+    &mut key,
+  );
+  key[..16]
     .iter()
     .map(|b| format!("{b:02x}"))
     .collect::<String>()
+}
+
+/// Failed-token lockout: after MAX failures the server rejects every token
+/// for LOCKOUT_SECS (60s) before accepting attempts again.
+pub struct LanAttemptGuard {
+  bad_attempts: usize,
+  locked_until: Option<tokio::time::Instant>,
+}
+
+impl LanAttemptGuard {
+  pub const MAX_FAILURES: usize = 5;
+  pub const LOCKOUT_SECS: u64 = 60;
+
+  pub fn new() -> Self {
+    Self {
+      bad_attempts: 0,
+      locked_until: None,
+    }
+  }
+
+  pub fn is_locked(&mut self) -> bool {
+    match self.locked_until {
+      Some(until) if tokio::time::Instant::now() < until => true,
+      Some(_) => {
+        self.locked_until = None;
+        self.bad_attempts = 0;
+        false
+      }
+      None => false,
+    }
+  }
+
+  pub fn record_failure(&mut self) {
+    self.bad_attempts += 1;
+    if self.bad_attempts >= Self::MAX_FAILURES {
+      self.locked_until = Some(
+        tokio::time::Instant::now() + Duration::from_secs(Self::LOCKOUT_SECS),
+      );
+    }
+  }
 }
 
 pub fn render_qr_svg(content: &str) -> Result<String, String> {
@@ -529,10 +580,10 @@ pub async fn spawn_lan_sync_server(
   tokio::spawn(async move {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(ttl_secs);
     let mut remaining = max_downloads.max(1);
-    let mut bad_attempts = 0usize;
+    let mut guard = LanAttemptGuard::new();
 
     loop {
-      if remaining == 0 || bad_attempts >= 5 {
+      if remaining == 0 {
         break;
       }
       tokio::select! {
@@ -572,8 +623,8 @@ pub async fn spawn_lan_sync_server(
               }
             }
           }
-          if got_token != expected_token {
-            bad_attempts += 1;
+          if guard.is_locked() || got_token != expected_token {
+            guard.record_failure();
             let _ = stream
               .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
               .await;
@@ -945,6 +996,15 @@ pub async fn upload_relay_drop(
   let url = format!("{relay_base_url}/v1/drop");
   let mut headers = HashMap::new();
   headers.insert("Content-Type".to_string(), "application/json".to_string());
+  // Relay drop creation requires the shared create secret (v0.1.1+). The
+  // secret is provided via the MAAM_RELAY_CREATE_SECRET environment variable
+  // and is never hard-coded or persisted in accounts.json.
+  if let Ok(secret) = std::env::var("MAAM_RELAY_CREATE_SECRET") {
+    let secret = secret.trim();
+    if !secret.is_empty() {
+      headers.insert("X-Relay-Create-Secret".to_string(), secret.to_string());
+    }
+  }
   let (status, body) = relay_http_request(app, "POST", &url, headers, Some(upload_json)).await?;
   if !(200..300).contains(&status) {
     return Err(format!("上传加密中转通道失败（HTTP {status}）：{body}"));
@@ -1335,6 +1395,24 @@ mod tests {
       dec.account_cookies["muse:11111111-1111-4111-8111-111111111111"][0].value,
       "secret-val"
     );
+  }
+
+  #[test]
+  fn lan_token_is_deterministic_and_binds_port_and_passphrase() {
+    let a = derive_lan_token(52345, "123456");
+    assert_eq!(a, derive_lan_token(52345, "123456"));
+    assert_eq!(a.len(), 32);
+    assert_ne!(a, derive_lan_token(52346, "123456"));
+    assert_ne!(a, derive_lan_token(52345, "654321"));
+    // v2 derivation must differ from the legacy single-round SHA-256 token.
+    let mut hasher = Sha256::new();
+    hasher.update(b"maam-lan-v1:52345:123456");
+    let legacy = hasher
+      .finalize()[..16]
+      .iter()
+      .map(|b| format!("{b:02x}"))
+      .collect::<String>();
+    assert_ne!(a, legacy);
   }
 
   #[test]

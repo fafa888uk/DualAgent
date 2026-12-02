@@ -25,6 +25,9 @@ case "${1:?specify the build target}" in
     cp "$artifact" "$output/dualagent-ios-unsigned.ipa"
     ;;
   macos-universal)
+    # Stage the universal Bridge binary as an app resource (one-click Bridge).
+    mkdir -p "$root/src-tauri/resources/bridge"
+    (cd "$root/bridge" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o /tmp/bridge-arm64 . && CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -o /tmp/bridge-amd64 . && lipo -create /tmp/bridge-arm64 /tmp/bridge-amd64 -output "$root/src-tauri/resources/bridge/dualagent-bridge")
     npm run tauri -- build --target universal-apple-darwin --bundles app --ci
     apps=("$root"/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app)
     [[ "${#apps[@]}" == 1 && -d "${apps[0]}" ]]
@@ -35,6 +38,8 @@ case "${1:?specify the build target}" in
     hdiutil verify "$output/dualagent-macos-universal.dmg"
     ;;
   linux-x64)
+    mkdir -p "$root/src-tauri/resources/bridge"
+    (cd "$root/bridge" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$root/src-tauri/resources/bridge/dualagent-bridge" .)
     npm run tauri -- build --target x86_64-unknown-linux-gnu --bundles deb --ci
     packages=("$root"/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb)
     [[ "${#packages[@]}" == 1 && -f "${packages[0]}" ]]
