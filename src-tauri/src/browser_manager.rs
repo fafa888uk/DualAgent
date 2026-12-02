@@ -271,7 +271,7 @@ pub fn write_firefox_proxy_prefs(profile_dir: &Path, proxy: Option<&str>) -> Res
     };
     let parsed = url::Url::parse(raw.trim()).map_err(|_| "代理地址无效".to_string())?;
     let host = parsed.host_str().unwrap_or("127.0.0.1");
-    let port = parsed.port_or_known_port().unwrap_or(7890);
+    let port = parsed.port().unwrap_or(7890);
     let (ptype, extra) = match parsed.scheme() {
     "socks5" | "socks" => (5, String::new()),
     _ => (

@@ -200,7 +200,7 @@ async fn diagnose_site(site: &str, host: &str, proxy_url: Option<&str>) -> SiteD
     let tcp_target: Option<SocketAddr> = match proxy_url {
         Some(p) => url::Url::parse(p).ok().and_then(|u| {
             let h = u.host_str()?.to_string();
-            let port = u.port_or_known_port().unwrap_or(7890);
+            let port = u.port().unwrap_or(7890);
             // Only numeric/local hosts are dialed directly here; named proxy hosts
             // are exercised by the HTTP step below.
             h.parse::<std::net::IpAddr>()
