@@ -97,7 +97,7 @@ impl rustls::client::danger::ServerCertVerifier for PinnedBridgeCertificateVerif
     // disables proxies and redirects and derives every request URL from the
     // paired origin; rustls additionally reports the actual TLS server name
     // here. Both the name and the leaf certificate fingerprint must match.
-    if !server_name.as_str().eq_ignore_ascii_case(&self.expected_host)
+    if !server_name.to_str().eq_ignore_ascii_case(&self.expected_host)
       || !certificate_fingerprint_matches(end_entity.as_ref(), &self.expected_fingerprint)
     {
       return Err(rustls::Error::InvalidCertificate(
