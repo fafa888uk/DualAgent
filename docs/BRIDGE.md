@@ -1,13 +1,17 @@
-# 安装 Codex Bridge
+# DualAgent Bridge · 连接开发电脑
 
-Bridge 在电脑上运行。手机或桌面客户端使用 HTTPS 访问它。Codex 任务调用官方 Codex App Server，Muse 本地开发任务调用官方 Muse Code CLI。服务登录由各自官方客户端处理。
+[选择安装包](INSTALL.md) · [配置电脑](#配置电脑) · [连接手机](#连接手机) · [恢复任务](#运行与恢复任务)
+
+Bridge 在开发电脑上运行，桌面和手机通过 HTTPS 连接。先登记一个测试项目，再配对自己的设备。设备可以看到这台 Bridge 上已登记的账号、项目和任务输出；项目之间有不同的访问要求时，请分开配置。
+
+Codex 任务使用官方 Codex App Server，Muse 任务使用官方 Muse Code CLI。请在相应官方客户端完成登录。
 
 ## 配置电脑
 
 1. 安装较新的官方 Codex CLI。当前协议在 `0.172.0-alpha.2` 上检查。完成主机系统凭证库和 Codex 沙箱的设置。Linux 需要当前用户可访问的 Secret Service（例如桌面会话的密钥环）。Windows 请将配置中的 `codex` 设为官方 `codex.exe` 的绝对路径。macOS 可用 `codex` 或官方 CLI 的绝对路径。[官方安装](https://learn.chatgpt.com/docs/cli) · [认证](https://learn.chatgpt.com/docs/auth) · [权限配置](https://learn.chatgpt.com/docs/permissions)
 2. 解压对应系统的 Bridge 包，将 `bridge.example.json` 复制为 `bridge.json`。填写独立于项目目录的私有 `state` 路径和每个项目的绝对路径。Linux/macOS 状态目录权限需为 `0700`。Windows 将目录放在当前登录用户的专用目录下，并检查 ACL。使用同一个主机用户运行登录和服务。
 3. 准备客户端信任的 TLS 证书和私钥。证书的 SAN 须匹配手机访问的地址。默认监听 `127.0.0.1:7443`。手机连接时，改为电脑明确的局域网或私有 VPN 地址，确保客户端能解析证书对应的主机名。私有 VPN 可使用其受信任的 HTTPS 证书。防火墙仅向预期的私有网段开放对应端口。
-4. 只登记你授权给配对设备的开发项目。使用干净的开发检出，项目之间避免嵌套。每个配对设备可看到该 Bridge 的已登记账号、项目和任务输出。为不同信任范围配置独立 Bridge 与主机账户。
+4. 只登记你授权给配对设备的项目，使用干净的开发检出。项目目录不要互相嵌套。不同信任范围使用独立的 Bridge 和主机账户。
 
 ## 添加 ChatGPT 账号并启动
 
@@ -39,11 +43,18 @@ Bridge 运行时在电脑的另一终端生成一次性连接码。将示例地�
 ./dualagent-bridge device-add -config bridge.json -label iPhone -origin https://bridge.example.net:7443 -qr pair.png
 ```
 
-在 DualAgent 的开发中心选择「扫码连接」，或者粘贴命令输出的完整连接串。连接码有效期为 5 分钟，成功兑换后即失效。请在本机打开二维码，配对后删除图片。每台设备使用独立的连接码。在 Windows、macOS 和 iOS 上，长期设备授权保存在系统凭证存储中。
+在自己的电脑上打开二维码。按客户端选择入口：
+
+- **Tauri 客户端**：打开「开发中心 → 扫码连接」，或粘贴命令输出的完整连接串。
+- **原生 SwiftUI 客户端**：打开「我的 → 设备配对 → 扫码配对」。也可以在同一页粘贴配对信息。[iOS 工程说明](../ios/README.md)
+
+连接码 **5 分钟内有效且只能用一次**。每台设备请单独生成，配对后删除二维码图片。不要转发配对信息。在 Windows、macOS 和 iOS 上，设备授权保存在系统凭证存储中。
 
 如果允许该设备新增账号和发起 Codex 官方设备授权，生成连接码时加入 `-allow-account-login`。在手机上选择「团队 → 新增 Codex 账号」，填写备注并打开 OpenAI 官方页面。选择官方页面实际提供的 Google、Apple、Microsoft、邮箱或工作区 SSO 选项并输入设备码。首次使用设备授权时，按 ChatGPT 账号设置或工作区管理员政策开启设备码授权。授权完成后回到团队。可以在项目页选择账号和项目，登记为群成员。
 
-查看和远程撤销设备。
+### 移除设备
+
+在手机上解绑只会清除本机的配对信息。换机或丢失设备时，请在运行 Bridge 的主机上查看设备列表，核对设备 ID 后撤销旧设备授权。
 
 ```sh
 ./dualagent-bridge device-list -config bridge.json

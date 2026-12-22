@@ -1,24 +1,31 @@
-<p align="center"><img src="src-tauri/icons/128x128.png" width="76" alt="DualAgent"></p>
+<p align="center"><img src="src-tauri/icons/128x128.png" width="68" alt="DualAgent"></p>
+
 <h1 align="center">DualAgent</h1>
-<p align="center"><strong>在电脑上运行开发任务，在 iPhone 上看进度和代码差异。</strong></p>
+
+<p align="center"><strong>电脑上跑任务，iPhone 上看改动</strong></p>
+
 <p align="center"><a href="https://github.com/fafa888uk/DualAgent/releases"><strong>下载预发布版</strong></a> · <a href="docs/INSTALL.md">安装</a> · <a href="docs/BRIDGE.md">配对电脑</a> · <a href="docs/CHANGELOG.zh-CN.md">更新记录</a></p>
 
-开发任务由电脑上的 Bridge 执行。手机配对后，可以选项目、看输出、取消排队的任务，或从上次停下的地方继续。代码和工作目录留在电脑上。
+出门前在电脑上启动测试，路上就能用手机查看终端输出、对比代码差异，或取消排队中的任务。电脑要保持开机，由 Bridge 连接两端。
 
-## 先连上一个项目
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/pair-dark.svg">
+    <img src="docs/images/pair-light.svg" width="672" alt="Bridge 运行在开发电脑上，iPhone 配对后通过 HTTPS 查看任务">
+  </picture>
+</p>
 
-1. **电脑端**　从 [Releases](https://github.com/fafa888uk/DualAgent/releases) 选对应平台的软件包，核对 `SHA256SUMS.txt`。目前提供的是预发布版本。
-2. **连接设备**　在开发电脑上启动 [Bridge](docs/BRIDGE.md)，只登记希望在移动端访问的项目。用客户端完成配对，确认主机和项目名称。
-3. **试一个任务**　打开项目，选择已登录的账号。提交后可以在任务页查看队列、终端输出和实际改动。
+## 第一次连接
 
-## 工作台
+1. **选安装包**　按 [安装说明](docs/INSTALL.md) 选择桌面端、iPhone 客户端或独立 Bridge。iOS 的 IPA 需要自行签名。
+2. **在电脑上启动 Bridge**　登记一个测试项目，确认项目路径和允许访问的账号，生成一次性连接码。[配置电脑](docs/BRIDGE.md)
+3. **用手机配对**　扫描二维码，核对主机和项目名称。先试着跑一组测试，看看终端输出是否同步。
 
-| 场景 | 可以做什么 |
-| :-- | :-- |
-| 切换账号 | 分开管理登录状态、会话和额度。网页账号与命令行账号独立。 |
-| 并行开发 | 设置任务依赖、优先级和并发上限。启用 Git Worktree 后，各任务在独立工作树与分支中运行。 |
-| 回看改动 | 按项目查找历史任务，在会话中查看差异和终端输出摘要。 |
-| 换一台设备 | 通过局域网、WebDAV 或加密文件同步聊天与配置。账号 Cookie 与代理凭据不随同步包传输，Bridge 设备需要单独配对。 |
+## 账号、任务和同步
+
+- **账号与会话**　分别管理 Codex 和 Muse Code 的登录、会话和额度。网页账号与命令行账号分开。
+- **并行任务**　按依赖和优先级排队。启用 Git Worktree 后，各项任务可以使用独立工作树和分支。
+- **历史与同步**　按项目查任务和差异。可通过局域网、WebDAV 或加密文件同步聊天与配置；账号 Cookie 和代理凭据不随同步包传输。新设备需要单独配对。
 
 <details>
 <summary>查看 Linux 客户端的账号页与配对窗口</summary>
@@ -30,10 +37,9 @@
 
 ## 开发与构建
 
-桌面端采用 Tauri、Rust 和 TypeScript，iOS 客户端使用 SwiftUI。[Bridge](bridge/) 用 Go 编写，为不同的命令行工具和账号分别保存配置与授权。
+桌面端使用 Tauri、Rust 和 TypeScript，[Bridge](bridge/) 用 Go 编写。iPhone 有两条构建路径：发布流程中的 `dualagent-ios-unsigned.ipa` 使用 Tauri；[原生 SwiftUI 工程](ios/README.md) 单独构建，界面入口略有不同。
 
-- [客户端安装与构建](docs/INSTALL.md) · [Bridge 权限与设备管理](docs/BRIDGE.md) · [构建与发布](docs/BUILD-AND-RELEASE.md) · [源码记录](docs/PROJECT_NOTES.md)
-- [测试范围及已知限制](docs/ACCEPTANCE.md) · [紫序项目集成记录](docs/LILASHIFT.md) · [English changelog](docs/CHANGELOG.en.md)
+[文档目录](docs/README.md) · [构建与发布](docs/BUILD-AND-RELEASE.md) · [测试记录](docs/ACCEPTANCE.md) · [紫序联调](docs/LILASHIFT.md) · [English changelog](docs/CHANGELOG.en.md)
 
 ## 来源与许可
 

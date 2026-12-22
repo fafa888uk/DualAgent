@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="672" height="142" viewBox="0 0 672 142" role="img" aria-labelledby="title">
+  <title id="title">Bridge 在开发电脑上运行，iPhone 配对后查看任务</title>
+  <rect x="1" y="1" width="670" height="140" rx="22" fill="#F5F8ff" stroke="#C9D7EF"/>
+  <rect x="16" y="17" width="302" height="108" rx="16" fill="#EDF3FF" stroke="#C9D7EF"/>
+  <rect x="494" y="17" width="162" height="108" rx="16" fill="#E7F8F4" stroke="#acdcd4"/>
+  <g stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <g stroke="#2456CB">
+      <rect x="49" y="38" width="61" height="38" rx="6" fill="#d8e4ff"/>
+      <path d="M44 80h71m-46-29 7 6-7 6m14 0h8"/>
+      <path d="M147 59h34m-6-6 6 6-6 6m-22-12-6 6 6 6" stroke-width="2.8"/>
+      <rect x="224" y="35" width="51" height="19" rx="5" fill="#d8e4ff"/><rect x="224" y="62" width="51" height="19" rx="5" fill="#d8e4ff"/>
+      <path d="M235 44h2m0 28h-2m17-28h11m0 28h-11"/>
+    </g>
+    <g stroke="#087b6a">
+      <rect x="559" y="31" width="32" height="54" rx="7" fill="#CEF1E8"/>
+      <path d="M571 38h8m-7 40h6m-11-20 5 5 10-11"/>
+      <path d="M339 60h134" stroke-dasharray="3 8" stroke-width="3"/>
+      <path d="m348 52-9 8 9 8m116-16 9 8-9 8" stroke-width="2.7"/>
+      <rect x="390" y="51" width="32" height="23" rx="5" fill="#F5F8ff"/>
+      <path d="M397 50v-5a9 9 0 0 1 18 0v5m-9 11v5"/>
+    </g>
+  </g>
+  <g fill="#172e53" font-family="system-ui,Segoe UI,PingFang SC,Microsoft YaHei,sans-serif" font-size="21" font-weight="600" text-anchor="middle">
+    <text x="80" y="110">开发电脑</text>
+    <text x="250" y="110">Bridge</text>
+    <text x="406" y="106" fill="#087b6a" font-size="19">HTTPS</text>
+    <text x="575" y="110">iPhone</text>
+  </g>
+</svg>

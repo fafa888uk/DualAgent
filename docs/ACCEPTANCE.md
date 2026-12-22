@@ -1,6 +1,8 @@
-# DualAgent 开发版验收记录
+# DualAgent · 开发版测试记录
 
-日期 2026-12-02。上游基线 `2ac9d69c52696531b1746222221673b42408486c`。本次环境为 Linux x86-64，运行了官方 Codex CLI `0.172.0-alpha.2` 和 Muse Code `1.4.25`。
+[文档目录](README.md) · [各版本发布说明](https://github.com/fafa888uk/DualAgent/releases) · [更新记录](CHANGELOG.zh-CN.md)
+
+这份记录对应 2026-12-02 的开发环境，后续构建请按版本查看发布说明。上游基线 `2ac9d69c52696531b1746222221673b42408486c`。测试环境为 Linux x86-64，运行了官方 Codex CLI `0.172.0-alpha.2` 和 Muse Code `1.4.25`。
 
 ## 已执行的检查
 
@@ -18,7 +20,7 @@
 | LilaShift 基线 | 创建独立 GitHub 分支。6 项本地化测试通过，未产生双 Agent 任务提交。[验收分支记录](LILASHIFT.md) |
 | Linux 客户端 | 已构建并打开原生 Tauri 客户端，在隔离显示环境中检查 Muse 首页和 Bridge 配对面板。[Muse 首页](screenshots/dualagent-linux-muse.png) · [Bridge 面板](screenshots/dualagent-linux-bridge.png) |
 
-## 用户要求的正式验收
+## 正式版测试清单
 
 | 编号 | 要求 | 状态 |
 | --- | --- | --- |
@@ -37,7 +39,7 @@
 | 13 | 稳定性、性能和布局 | 待 iOS、Windows 和 macOS 设备回归 |
 | 14 | 正式版的真实验收记录 | 待前述真实验证并回填 `docs/acceptance.json` |
 
-## 尚未完成
+## 记录时尚未完成的项目
 
 - **远程任务**。已实现加密排队、依赖、优先级、超时和可选 Git Worktree。运行中任务的自动检查点续跑、暂停、APNs 完成通知、Live Activities 和长期输出归档仍待完成。
 - **无人值守开发**。项目级预算、自动重试及修复循环、命令 allowlist、分级审批、强制交叉验收和自动 Commit / PR 待完成。群聊角色提示词已经接入，工具授权按 Bridge 和官方引擎策略执行。
