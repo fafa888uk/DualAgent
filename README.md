@@ -6,7 +6,13 @@
 
 <p align="center"><a href="https://github.com/fafa888uk/DualAgent/releases"><strong>下载预发布版</strong></a> · <a href="docs/INSTALL.md">安装</a> · <a href="docs/BRIDGE.md">配对电脑</a> · <a href="docs/CHANGELOG.zh-CN.md">更新记录</a></p>
 
-出门前在电脑上启动测试，路上就能用手机查看终端输出、对比代码差异，或取消排队中的任务。电脑要保持开机，由 Bridge 连接两端。
+任务在电脑上跑，进度在 iPhone 上看。电脑保持开机并运行 Bridge，配对后，你可以在手机上查看终端输出、对比代码改动，或取消还在排队的任务。当前提供预发布版，iPhone 安装包需要自行签名。
+
+![Linux 桌面端的 Bridge 配对窗口](docs/screenshots/dualagent-linux-bridge.png)
+
+*Linux 桌面端实拍：Bridge 配对窗口。*
+
+## 第一次连接
 
 <p align="center">
   <picture>
@@ -14,8 +20,6 @@
     <img src="docs/images/pair-light.svg" width="672" alt="Bridge 运行在开发电脑上，iPhone 配对后通过 HTTPS 查看任务">
   </picture>
 </p>
-
-## 第一次连接
 
 1. **选安装包**　按 [安装说明](docs/INSTALL.md) 选择桌面端、iPhone 客户端或独立 Bridge。iOS 的 IPA 需要自行签名。
 2. **在电脑上启动 Bridge**　登记一个测试项目，确认项目路径和允许访问的账号，生成一次性连接码。[配置电脑](docs/BRIDGE.md)
@@ -28,10 +32,9 @@
 - **历史与同步**　按项目查任务和差异。可通过局域网、WebDAV 或加密文件同步聊天与配置；账号 Cookie 和代理凭据不随同步包传输。新设备需要单独配对。
 
 <details>
-<summary>查看 Linux 客户端的账号页与配对窗口</summary>
+<summary>查看 Linux 客户端的账号页</summary>
 
 [![账号页](docs/screenshots/dualagent-linux-muse.png)](docs/screenshots/dualagent-linux-muse.png)
-[![Bridge 配对窗口](docs/screenshots/dualagent-linux-bridge.png)](docs/screenshots/dualagent-linux-bridge.png)
 
 </details>
 
