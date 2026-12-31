@@ -418,7 +418,7 @@ class CodexPanel {
       }
     } catch (error) {
       const message = String(error);
-      this.retryRestore = message === "无法连接 Bridge。请检查网络和 TLS 证书。" || message === "Bridge 响应中断";
+      this.retryRestore = message === "无法到达 Bridge 地址，请确认手机与电脑在同一网络且 Bridge 已启动" || message === "Bridge 响应中断";
       this.status.textContent = this.retryRestore ? `${message} 将自动重连。` : message;
     } finally {
       this.busy = false;

@@ -4,8 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -516,6 +520,39 @@ func TestJobDeviceIsolation(t *testing.T) {
 	}
 	if rec := do("GET", "/v1/jobs", ownerRaw); !strings.Contains(rec.Body.String(), "task1") {
 		t.Fatal("owner device did not see its job in the list")
+	}
+}
+
+func TestCertificateFingerprintMatchesLeafDER(t *testing.T) {
+	dir := t.TempDir()
+	certPath := filepath.Join(dir, "cert.pem")
+	keyPath := filepath.Join(dir, "key.pem")
+	if err := writeSelfSigned(certPath, keyPath, nil); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(certPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil {
+		t.Fatal("generated certificate is not PEM")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(cert.Raw)
+	want := hex.EncodeToString(sum[:])
+	got, err := certificateFingerprint(certPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want || len(got) != 64 {
+		t.Fatalf("fingerprint = %q, want SHA-256 of leaf DER %q", got, want)
+	}
+	if _, err := certificateFingerprint(filepath.Join(dir, "missing.pem")); err == nil {
+		t.Fatal("missing certificate did not fail")
 	}
 }
 

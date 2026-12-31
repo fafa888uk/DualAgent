@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
@@ -136,7 +140,11 @@ func command(args []string) error {
 			return err
 		}
 		id := digest(token)
-		pair := url.URL{Scheme: "dualagent", Host: "bridge", RawQuery: url.Values{"url": {u.String()}}.Encode(), Fragment: token}
+		fingerprint, err := certificateFingerprint(s.cfg.Cert)
+		if err != nil {
+			return fmt.Errorf("read Bridge certificate for pairing: %w", err)
+		}
+		pair := url.URL{Scheme: "dualagent", Host: "bridge", RawQuery: url.Values{"url": {u.String()}, "fp": {fingerprint}}.Encode(), Fragment: token}
 		pairPath := s.pairingPath(id)
 		if err := writePrivate(pairPath, device{Label: *label, At: time.Now().UTC(), CanAuthorize: *canAuthorize, ExpiresAt: time.Now().UTC().Add(deviceTokenTTL)}); err != nil {
 			return err
@@ -179,6 +187,26 @@ func command(args []string) error {
 
 func validDeviceID(id string) bool {
 	return len(id) == 64 && strings.Trim(id, "0123456789abcdef") == ""
+}
+
+// certificateFingerprint returns the SHA-256 fingerprint of the leaf
+// certificate's DER encoding. Pairing strings carry this value out of band so
+// a client can pin exactly the Bridge certificate it was paired with.
+func certificateFingerprint(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return "", errors.New("certificate file does not contain a PEM certificate")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(cert.Raw)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func (s *bridge) devicePath(id string) string {
